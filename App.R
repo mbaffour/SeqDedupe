@@ -1,5 +1,5 @@
 # =============================================================================
-# SeqDedupe v0.1.0
+# SeqDedupe v0.1.1
 # Lightweight sequence deduplication & preprocessing for wet-lab biologists
 #
 # Supports: FASTA / FASTQ
@@ -9,7 +9,7 @@
 # No Bioconductor dependency. Pure base R + digest + ggplot2.
 # =============================================================================
 
-APP_VERSION <- "0.1.0"
+APP_VERSION <- "0.1.1"
 
 # --- Dependencies ------------------------------------------------------------
 # Check for required CRAN packages without mutating the user's library.
@@ -55,7 +55,12 @@ parse_fasta <- function(filepath, source_name = "file") {
     start <- header_idx[i] + 1L
     end <- if (i < n) header_idx[i + 1L] - 1L else length(lines)
     if (start <= end) {
-      sequences[i] <- paste0(lines[start:end], collapse = "")
+      # SD-2: strip internal/trailing whitespace from each sequence line before
+      # concatenating. Trailing spaces on wrapped FASTA lines (common after a
+      # file has passed through Word/Excel/copy-paste) previously survived
+      # into the sequence, inflating seq_length, deflating gc_content, and
+      # changing the dedup hash so an otherwise-identical duplicate was missed.
+      sequences[i] <- paste0(gsub("[[:space:]]", "", lines[start:end]), collapse = "")
     }
   }
   
@@ -70,14 +75,28 @@ parse_fastq <- function(filepath, source_name = "file") {
   lines <- readLines(filepath, warn = FALSE)
   n_lines <- length(lines)
   if (n_lines < 4) return(NULL)
-  
+
+  # SD-5: a truncated final record (line count not a multiple of 4) used to
+  # index past the end of `lines`, producing NA sequence/quality with no
+  # warning; nchar(NA) == 2 in R, so the bogus record then quietly
+  # participated in length filtering and hashing. Warn, and drop any record
+  # whose 4 lines would run past EOF instead of reading NAs.
+  if (n_lines %% 4L != 0L) {
+    warning(sprintf(
+      "FASTQ file '%s' has %d lines, not a multiple of 4; the trailing %d line(s) do not form a complete record and were dropped.",
+      source_name, n_lines, n_lines %% 4L
+    ), call. = FALSE)
+  }
+
   idx <- seq(1, n_lines, by = 4)
+  idx <- idx[idx + 3L <= n_lines]
   valid <- startsWith(lines[idx], "@")
   idx <- idx[valid]
-  
+
   data.frame(
     header = sub("^@", "", lines[idx]),
-    sequence = lines[idx + 1L],
+    # SD-2: strip internal/trailing whitespace from the sequence line too.
+    sequence = gsub("[[:space:]]", "", lines[idx + 1L]),
     quality = lines[idx + 3L],
     file_source = source_name,
     stringsAsFactors = FALSE
@@ -92,14 +111,26 @@ detect_format <- function(filename) {
 
 #' Auto-detect whether sequences are nucleotide or protein
 #' Samples up to 100 sequences; if >5% of non-gap characters are
-#' amino-acid-only (not ATCGU), classify as protein.
+#' amino-acid-only (not ATCGU or an IUPAC nucleotide ambiguity code),
+#' classify as protein.
 detect_seq_type <- function(sequences, n_sample = 100) {
   sample_seqs <- toupper(utils::head(sequences, n_sample))
   combined <- paste(sample_seqs, collapse = "")
-  clean <- gsub("[\\-\\.\\*NnXx]", "", combined)
+  # SD-1: in R's default (TRE) regex a backslash inside a bracket expression
+  # is not an escape, so the previous class "[\\-\\.\\*NnXx]" did NOT strip
+  # "-": gsub("[\\-\\.\\*NnXx]", "", "ACGTNX-.*Z") returned "ACGT-Z", leaving
+  # the hyphen to count as a non-nucleotide character below and misclassify
+  # ordinary gapped/aligned nucleotide FASTA as protein. Putting "-" first in
+  # the class (where it is always literal) fixes this without needing an
+  # escape at all.
+  clean <- gsub("[-.*NnXx]", "", combined)
   total <- nchar(clean)
   if (total == 0) return("nucleotide")
-  protein_only <- nchar(gsub("[ATCGU]", "", clean))
+  # SD-8: IUPAC nucleotide ambiguity codes (R Y S W K M B D H V) are ordinary
+  # nucleotide sequence (consensus / primer-degenerate positions), not
+  # evidence of protein. Counting only ATCGU as "nucleotide-like" tripped the
+  # 5% protein threshold on sequences with, e.g., 10% IUPAC ambiguity.
+  protein_only <- nchar(gsub("[ATCGURYSWKMBDHV]", "", clean))
   if (protein_only / total > 0.05) return("protein")
   return("nucleotide")
 }
@@ -109,8 +140,15 @@ compute_metrics <- function(df, seq_type = "nucleotide") {
   
   if (seq_type == "nucleotide") {
     gc_count <- nchar(gsub("[^GCgc]", "", df$sequence))
-    df$gc_content <- ifelse(df$seq_length > 0,
-                            round(gc_count / df$seq_length * 100, 2), 0)
+    # SD-4: GC% denominator is now the count of unambiguous bases (A/C/G/T/U),
+    # not the raw sequence length. seq_length includes gaps and Ns (and, before
+    # SD-2, whitespace), so a 50%-GC contig that is 20% N used to report 40%
+    # GC. This matches genomics-kitchen's convention (strip non-ACGTU before
+    # dividing) rather than counting gaps/Ns in the denominator. The GC filter
+    # runs pre-deduplication, so a wrong denominator silently removed records.
+    unambiguous_count <- nchar(gsub("[^ACGTUacgtu]", "", df$sequence))
+    df$gc_content <- ifelse(unambiguous_count > 0,
+                            round(gc_count / unambiguous_count * 100, 2), 0)
     # N = unknown nucleotide
     df$n_count <- nchar(gsub("[^Nn]", "", df$sequence))
     # Ambiguous = anything not standard ATCGU
@@ -296,7 +334,10 @@ generate_run_report <- function(params, results) {
   
   if (is_nuc) {
     lines <- c(lines,
-      sprintf("    GC range:       %s - %s%%", params$min_gc, params$max_gc))
+      sprintf("    GC range:       %s - %s%%", params$min_gc, params$max_gc),
+      # SD-4: record the GC% convention in the reproducibility report itself,
+      # since it is a filter that silently determines which records pass.
+      "    GC% convention: (G+C) / unambiguous bases (A/C/G/T/U); gaps/Ns excluded")
   }
   
   lines <- c(lines,
@@ -466,8 +507,13 @@ ui <- fluidPage(
         
         div(class = "section-label", "Deduplication"),
         selectInput("dedup_method", NULL,
+          # SD-6: labeled "By full header" (not just "By header") because this
+          # keys on the ENTIRE header line including the description, unlike
+          # SeqSieve's "id" mode, which keys on only the first
+          # whitespace-delimited token. Same underlying "header" value; label
+          # only, so nothing downstream needs to change.
           c("By sequence" = "sequence",
-            "By header" = "header",
+            "By full header" = "header",
             "By both" = "both")
         ),
         fluidRow(
@@ -581,9 +627,14 @@ server <- function(input, output, session) {
     
     tagList(
       if (is_nuc) {
-        fluidRow(
-          column(6, numericInput("min_gc", "Min GC%", value = 0, min = 0, max = 100)),
-          column(6, numericInput("max_gc", "Max GC%", value = 100, min = 0, max = 100))
+        tagList(
+          fluidRow(
+            column(6, numericInput("min_gc", "Min GC%", value = 0, min = 0, max = 100)),
+            column(6, numericInput("max_gc", "Max GC%", value = 100, min = 0, max = 100))
+          ),
+          # SD-4: document the GC% convention where the user sets the filter,
+          # since it silently determines which records pass.
+          helpText("GC% = (G+C) / unambiguous bases (A/C/G/T/U); gaps and Ns are excluded from the denominator.")
         )
       },
       fluidRow(

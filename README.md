@@ -81,11 +81,17 @@ Input sequences (nucleotide or protein)
     └── Hash-based deduplication
             │
             ├── By sequence identity (default)
-            ├── By header identity
+            ├── By full header identity
             └── By both
             
 Output: deduplicated sequences + reports
 ```
+
+> "By full header" keys on the **entire** header line, including the
+> description after the ID — two records with the same ID but different
+> descriptions (e.g. `>seq1 descA` vs `>seq1 descB`) are treated as distinct.
+> This differs from SeqSieve's `id` mode, which keys on only the first
+> whitespace-delimited token.
 
 ## Outputs
 
@@ -111,6 +117,24 @@ Output: deduplicated sequences + reports
 - In-memory processing — for files >500 MB, use `seqkit rmdup` or CD-HIT
 - Single-threaded R — large datasets (>100k sequences) may take a minute
 
+## Related Tools
+
+See also [SeqSieve](https://github.com/mbaffour/seqsieve) — a browser-based
+sequence deduplication tool in the same collection. Neither tool supersedes
+the other:
+
+- **SeqDedupe** (this tool) has pre-dedup length/GC/N/ambiguity filters,
+  before/after length histograms, and multi-file merge that SeqSieve doesn't.
+  It has no reverse-complement matching and dedup by full header (not the
+  first whitespace-delimited token, which is how SeqSieve's `id` mode keys).
+- **SeqSieve** (JS, no-install) has reverse-complement-aware matching, five
+  representative-selection rules, richer provenance exports, whitespace/gap/
+  case toggles, and a CI-backed validation suite.
+
+Pick SeqDedupe when you want pre-dedup QC filtering and multi-file merge in a
+GUI R app; pick SeqSieve for reverse-complement awareness, richer per-record
+provenance, or a browser-only (no-install) workflow.
+
 ## Roadmap
 
 - [ ] Identity-threshold deduplication (e.g., 99% similarity)
@@ -124,7 +148,7 @@ Output: deduplicated sequences + reports
 If you use SeqDedupe in your work, please cite:
 
 ```
-SeqDedupe v0.1.0
+SeqDedupe v0.1.1
 https://github.com/mbaffour/seqdedupe
 ```
 

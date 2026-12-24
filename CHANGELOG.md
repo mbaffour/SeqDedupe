@@ -7,7 +7,7 @@
 - Error messages for a file that is not UTF-8 name the file again (0.2.0 showed only R's message).
 - The figure, legend-key and legend-text controls appear once a file is loaded; before that the buttons gave a failed download.
 - Two uploaded files can no longer end up with the same name in the audit trail (e.g. `a`, `a` and a file really called `a (2)`).
-- Reading FASTQ is fast again: 400,000 reads (125 MB, no blank lines) read in 3.6 to 5.1 s, against 6.1 to 10.4 s in 0.1.1 and 12.0 to 16.9 s in 0.2.0 (three runs each, load average 65 to 100). A file with blank lines between records is still read record by record.
+- Reading FASTQ is fast again: 400,000 reads (125 MB, no blank lines) read in 1.6 to 2.1 s, against 3.3 to 4.5 s in 0.1.1 and 4.5 to 7.9 s in 0.2.0 (three runs each, load average 50 to 80). A file with blank lines between records is still read record by record.
 
 ## 0.2.0 — December 2026 loop
 
@@ -23,7 +23,7 @@
 - Records with no sequence can be downloaded and are reported.
 - Uploads up to 500 MB (was 5 MB).
 - The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) took 94 to 297 s before, depending on machine load, and 2 to 4 s after.
-- Reading FASTQ was slower in this version because records were checked one at a time (fixed in 0.2.1).
+- Reading FASTQ was slower in this version: records were checked one at a time, and quality lines were now searched for spaces as sequence lines already were (fixed in 0.2.1).
 - A run whose filters remove every record says so and leaves no result cards (it used to add a "NULL output" message and NULL cards).
 - Audit CSV gains `cluster_id`, `cluster_size`, `filter_reason`, `retained_header`, in input order. Cluster CSV gains `members_share_sequence`; header groups with different sequences are flagged.
 - Length histogram: figure and legend-key downloads, legend text, place-key-on-figure switch, whole-number bins. The bars are now opaque, so the key shows exactly the colours in the figure.

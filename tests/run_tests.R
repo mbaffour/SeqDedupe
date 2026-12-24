@@ -293,6 +293,19 @@ with_engine(function(env) {
         paste(c(q$errors, q$data$sequence), collapse = " | "))
 })
 
+# SEQ-V1-05: a file that is not UTF-8 is named in the message.
+with_engine(function(env) {
+  f <- tempfile()
+  writeBin(c(charToRaw(">M"), as.raw(0xfc), charToRaw("ller 1\nACGT\n")), f)
+  x <- env$load_sequence_files(c(f, tmp_file("nothing")), c("lat.fasta", "bad.fasta"))
+  msgs <- c(x$errors, x$warnings)
+  check("SEQ-V1-05: every message about an unreadable file names it, once",
+        length(msgs) > 1 && all(grepl("lat.fasta|bad.fasta", msgs, useBytes = TRUE)) &&
+          any(grepl("lat.fasta.*not UTF-8", x$errors, useBytes = TRUE)) &&
+          all(lengths(regmatches(msgs, gregexpr("\\.fasta", msgs, useBytes = TRUE))) == 1),
+        paste(msgs, collapse = " | "))
+})
+
 # SEQ-R1-03 / 08: emptied boxes and records with no sequence.
 with_engine(function(env) {
   df <- env$compute_metrics(data.frame(header = c("a", "b"), sequence = c("ACGT", "GG"),

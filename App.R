@@ -200,6 +200,16 @@ load_sequence_files <- function(paths, names) {
   loaded <- character()
   errors <- character()
   warns <- character()
+  # R's own messages (e.g. for text that is not UTF-8) do not say which file.
+  named <- function(msg) {
+    said <- vapply(sprintf("'%s'", c(names[i], shown[i])), grepl, logical(1),
+                   x = msg, fixed = TRUE, useBytes = TRUE)
+    if (any(said)) return(msg)
+    utf8 <- tryCatch(all(validUTF8(readLines(paths[i], warn = FALSE))),
+                     error = function(e) TRUE)
+    sprintf("Error reading '%s': %s%s", shown[i], msg,
+            if (utf8) "" else " (the file is not UTF-8 text)")
+  }
   for (i in seq_along(paths)) {
     tryCatch(
       withCallingHandlers({
@@ -215,10 +225,10 @@ load_sequence_files <- function(paths, names) {
           loaded <- c(loaded, shown[i])
         }
       }, warning = function(w) {
-        warns <<- c(warns, conditionMessage(w))
+        warns <<- c(warns, named(conditionMessage(w)))
         invokeRestart("muffleWarning")
       }),
-      error = function(e) errors <<- c(errors, conditionMessage(e))
+      error = function(e) errors <<- c(errors, named(conditionMessage(e)))
     )
   }
   data <- NULL

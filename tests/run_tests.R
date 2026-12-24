@@ -316,5 +316,61 @@ with_engine(function(env) {
         all(same), paste(same, collapse = " "))
 })
 
+# SEQ-R1-28: GC% of a sequence with no A/C/G/T/U.
+with_engine(function(env) {
+  df <- env$compute_metrics(data.frame(header = c("n", "s", "g"),
+                                       sequence = c("NNNN", "SSSSWW", "GGCC"),
+                                       stringsAsFactors = FALSE))
+  check("SEQ-R1-28: GC% is NA without an unambiguous base, not 0",
+        is.na(df$gc_content[1]) && is.na(df$gc_content[2]) && df$gc_content[3] == 100)
+  off <- env$apply_filters(df)
+  lo <- env$apply_filters(df, min_gc = 1)
+  hi <- env$apply_filters(df, max_gc = 99)
+  check("SEQ-R1-28: undefined GC passes with the filter off, is removed once a bound is set",
+        nrow(off$passed) == 3 && identical(lo$passed$header, "g") && nrow(hi$passed) == 0 &&
+          hi$n_removed_gc == 3 && !anyNA(lo$passed$header) &&
+          identical(lo$filtered_out$filter_reason, rep("GC content undefined", 2)))
+})
+
+# SEQ-R1-11: quality scores are never made up.
+with_engine(function(env) {
+  mixed <- data.frame(header = c("q", "a"), sequence = c("AC", "GT"),
+                      quality = c("!5", NA), stringsAsFactors = FALSE)
+  asked <- env$resolve_output("fastq", mixed, TRUE)
+  auto <- env$resolve_output("auto", mixed, TRUE)
+  e <- tryCatch({ env$write_fastq_out(mixed, tempfile()); "" },
+                error = function(e) conditionMessage(e))
+  check("SEQ-R1-11: FASTQ output is refused when a retained record has no quality",
+        is.null(asked$format) && grepl("1 of 2", asked$error) && nzchar(e))
+  check("SEQ-R1-11: Auto on a mix writes FASTA and says qualities are dropped",
+        identical(auto$format, "fasta") && grepl("dropped", auto$note))
+  out <- tempfile(); env$write_fastq_out(mixed[1, ], out)
+  check("SEQ-R1-11: real qualities are written unchanged",
+        identical(readLines(out), c("@q", "AC", "+", "!5")) &&
+          identical(env$resolve_output("auto", mixed[1, ], TRUE)$format, "fastq"))
+})
+
+# SEQ-R1-13 / 20: divergent header groups and a complete audit trail.
+with_engine(function(env) {
+  raw <- data.frame(header = c("s1", "short", "s1", "s2"),
+                    sequence = c("AAAA", "A", "CCCC", "GGGG"), file_source = "f",
+                    original_index = 1:4, stringsAsFactors = FALSE)
+  m <- env$compute_metrics(raw)
+  f <- env$apply_filters(m, min_len = 2)
+  r <- env$deduplicate_seqs(f$passed, method = "header")
+  check("SEQ-R1-13: a header group with different sequences is flagged and counted",
+        identical(r$cluster_summary$members_share_sequence, "no") &&
+          r$n_divergent_groups == 1 && r$n_removed_different == 1)
+  s <- env$deduplicate_seqs(f$passed, method = "sequence")
+  check("SEQ-R1-13: sequence groups are never flagged", s$n_divergent_groups == 0)
+  a <- env$build_audit(r$all_annotated, f$filtered_out)
+  check("SEQ-R1-20: audit is in input order with reason, cluster and retained header",
+        identical(a$original_index, 1:4) &&
+          identical(a$status, c("retained", "filtered", "removed_duplicate", "retained")) &&
+          identical(a$filter_reason, c("", "length", "", "")) &&
+          identical(a$retained_header, c("s1", NA, "s1", "s2")) &&
+          identical(a$cluster_size, c(2L, NA, 2L, 1L)))
+})
+
 cat(sprintf("\n%d passed, %d failed (of %d)\n", pass_count, fail_count, pass_count + fail_count))
 quit(status = if (fail_count > 0) 1 else 0)

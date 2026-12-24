@@ -260,7 +260,7 @@ compute_metrics <- function(df, seq_type = "nucleotide") {
     # runs pre-deduplication, so a wrong denominator silently removed records.
     unambiguous_count <- nchar(gsub("[^ACGTUacgtu]", "", df$sequence))
     df$gc_content <- ifelse(unambiguous_count > 0,
-                            round(gc_count / unambiguous_count * 100, 2), 0)
+                            round(gc_count / unambiguous_count * 100, 2), NA_real_)
     # N = unknown nucleotide
     df$n_count <- nchar(gsub("[^Nn]", "", df$sequence))
     # Ambiguous = anything not standard ATCGU
@@ -314,7 +314,10 @@ apply_filters <- function(df, min_len = 0, max_len = Inf,
   keep_len <- df$seq_length >= min_len & df$seq_length <= max_len
   # GC filter only applies to nucleotide sequences
   if (seq_type == "nucleotide") {
-    keep_gc <- df$gc_content >= min_gc & df$gc_content <= max_gc
+    # A record with no A/C/G/T/U has no GC%. It passes while the GC filter is
+    # off (0-100) and is removed as soon as either bound is set.
+    keep_gc <- ifelse(is.na(df$gc_content), min_gc <= 0 & max_gc >= 100,
+                      df$gc_content >= min_gc & df$gc_content <= max_gc)
   } else {
     keep_gc <- rep(TRUE, nrow(df))
   }
@@ -326,6 +329,7 @@ apply_filters <- function(df, min_len = 0, max_len = Inf,
   df$filter_reason <- ""
   df$filter_reason[!keep_len] <- "length"
   df$filter_reason[df$filter_reason == "" & !keep_gc] <- "GC content"
+  df$filter_reason[df$filter_reason == "GC content" & is.na(df$gc_content)] <- "GC content undefined"
   df$filter_reason[df$filter_reason == "" & !keep_n] <- unknown_label
   df$filter_reason[df$filter_reason == "" & !keep_amb] <- "ambiguous residues"
   
@@ -382,6 +386,9 @@ deduplicate_seqs <- function(df, method = "sequence", keep = "first",
   removed <- df[is_dup, ]
   
   dup_cluster_ids <- unique(df$cluster_id[df$cluster_size > 1])
+  compared <- if (case_insensitive) toupper(df$sequence) else df$sequence
+  divergent_ids <- integer(0)
+  n_removed_different <- 0L
   cluster_summary <- if (length(dup_cluster_ids) > 0) {
     # One pass over the table: looking each cluster up by scanning every row
     # made this quadratic (minutes at 100,000 reads). Cluster ids are numbered
@@ -390,6 +397,9 @@ deduplicate_seqs <- function(df, method = "sequence", keep = "first",
     kept <- which(in_dup & !is_dup)
     kept <- kept[match(dup_cluster_ids, df$cluster_id[kept])]
     gone <- which(in_dup & is_dup)
+    differs <- compared[gone] != compared[kept[match(df$cluster_id[gone], dup_cluster_ids)]]
+    divergent_ids <- unique(df$cluster_id[gone][differs])
+    n_removed_different <- sum(differs)
     removed_headers <- vapply(
       split(df$header[gone], factor(df$cluster_id[gone], levels = dup_cluster_ids)),
       paste, character(1), collapse = "; ", USE.NAMES = FALSE)
@@ -399,12 +409,14 @@ deduplicate_seqs <- function(df, method = "sequence", keep = "first",
       retained_header = df$header[kept],
       retained_length = df$seq_length[kept],
       removed_headers = removed_headers,
+      members_share_sequence = ifelse(dup_cluster_ids %in% divergent_ids, "no", "yes"),
       stringsAsFactors = FALSE
     )
   } else {
     data.frame(cluster_id = integer(0), cluster_size = integer(0),
                retained_header = character(0), retained_length = integer(0),
-               removed_headers = character(0), stringsAsFactors = FALSE)
+               removed_headers = character(0), members_share_sequence = character(0),
+               stringsAsFactors = FALSE)
   }
   
   list(
@@ -415,7 +427,9 @@ deduplicate_seqs <- function(df, method = "sequence", keep = "first",
     n_original      = n,
     n_kept          = nrow(deduped),
     n_removed       = nrow(removed),
-    n_dup_clusters  = length(dup_cluster_ids)
+    n_dup_clusters  = length(dup_cluster_ids),
+    n_divergent_groups = length(divergent_ids),
+    n_removed_different = n_removed_different
   )
 }
 
@@ -437,23 +451,64 @@ write_fasta_out <- function(df, filepath, line_width = 80) {
   }
 }
 
+# Which format the sequences are written in. FASTQ is only possible when every
+# retained record carries its own quality string; none is ever made up.
+resolve_output <- function(requested, retained, input_had_quality) {
+  n <- nrow(retained)
+  missing_q <- if ("quality" %in% names(retained)) sum(is.na(retained$quality)) else n
+  if (requested == "fastq" && missing_q > 0) {
+    return(list(format = NULL, note = "", error = sprintf(
+      "FASTQ output is not available: %s of %s retained records have no quality scores (FASTA input). Choose FASTA or Auto.",
+      format(missing_q, big.mark = ","), format(n, big.mark = ","))))
+  }
+  fmt <- if (requested == "auto") (if (missing_q == 0 && n > 0) "fastq" else "fasta") else requested
+  note <- ""
+  if (fmt == "fasta" && input_had_quality) {
+    note <- if (requested == "auto") {
+      sprintf("Output is FASTA and quality scores are dropped: %s retained record(s) have none.",
+              format(missing_q, big.mark = ","))
+    } else "Output is FASTA: quality scores are not written."
+  }
+  list(format = fmt, note = note, error = NULL)
+}
+
 write_fastq_out <- function(df, filepath) {
+  if (!"quality" %in% names(df) || anyNA(df$quality)) {
+    stop("FASTQ output needs a quality string for every record.", call. = FALSE)
+  }
   con <- file(filepath, "w")
   on.exit(close(con))
   for (i in seq_len(nrow(df))) {
     writeLines(paste0("@", df$header[i]), con)
     writeLines(df$sequence[i], con)
     writeLines("+", con)
-    qual <- if ("quality" %in% names(df) && !is.na(df$quality[i])) {
-      df$quality[i]
-    } else {
-      paste(rep("I", nchar(df$sequence[i])), collapse = "")
-    }
-    writeLines(qual, con)
+    writeLines(df$quality[i], con)
   }
 }
 
-generate_run_report <- function(params, results) {
+# One row per input record, in input order, with why it went and what was kept.
+build_audit <- function(annotated, filtered_out) {
+  cols <- c("original_index", "header", "file_source", "seq_length", "gc_content",
+            "n_count", "pct_ambiguous", "status", "cluster_id", "cluster_size",
+            "filter_reason", "retained_header")
+  kept <- annotated$status == "retained"
+  annotated$filter_reason <- rep("", nrow(annotated))
+  annotated$retained_header <-
+    annotated$header[kept][match(annotated$cluster_id, annotated$cluster_id[kept])]
+  audit <- annotated[, cols, drop = FALSE]
+  if (nrow(filtered_out) > 0) {
+    filtered_out$status <- "filtered"
+    filtered_out$cluster_id <- NA_integer_
+    filtered_out$cluster_size <- NA_integer_
+    filtered_out$retained_header <- NA_character_
+    audit <- rbind(audit, filtered_out[, cols, drop = FALSE])
+  }
+  audit <- audit[order(audit$original_index), ]
+  rownames(audit) <- NULL
+  audit
+}
+
+generate_run_report <- function(params, results, output = NULL) {
   divider <- "==========================================================="
   is_nuc <- (params$seq_type == "nucleotide")
   unknown_label <- if (is_nuc) "Max N count" else "Max X count"
@@ -485,7 +540,8 @@ generate_run_report <- function(params, results) {
       sprintf("    GC range:       %s - %s%%", params$min_gc, params$max_gc),
       # SD-4: record the GC% convention in the reproducibility report itself,
       # since it is a filter that silently determines which records pass.
-      "    GC% convention: (G+C) / unambiguous bases (A/C/G/T/U); gaps/Ns excluded")
+      "    GC% convention: (G+C) / unambiguous bases (A/C/G/T/U); gaps/Ns excluded",
+      "                    no unambiguous base: GC% undefined; removed if a GC bound is set")
   }
   
   lines <- c(lines,
@@ -517,6 +573,11 @@ generate_run_report <- function(params, results) {
     "-----------------------------------------------------------",
     sprintf("  FINAL OUTPUT:     %s sequences", format(results$dedup$n_kept, big.mark = ",")),
     sprintf("  DUPLICATE GROUPS: %s", results$dedup$n_dup_clusters),
+    if (isTRUE(results$dedup$n_divergent_groups > 0)) sprintf(
+      "  NOTE: %s group(s) hold different sequences; %s removed record(s) differ from the one kept.",
+      results$dedup$n_divergent_groups, results$dedup$n_removed_different),
+    if (!is.null(output$format)) sprintf("  OUTPUT FORMAT:    %s", toupper(output$format)),
+    if (!is.null(output$note) && nzchar(output$note)) paste0("  ", output$note),
     divider,
     "",
     "Citation:",
@@ -717,9 +778,7 @@ ui <- fluidPage(
         tabPanel("Duplicate Clusters",
           div(class = "card", style = "margin-top: 15px;",
             h4("Duplicate Cluster Detail"),
-            p("Each row groups identical sequences. ",
-              tags$b("Retained Header"), " = kept. ",
-              tags$b("Removed Headers"), " = dropped."),
+            uiOutput("cluster_caption"),
             DTOutput("cluster_table")
           )
         ),
@@ -789,13 +848,18 @@ server <- function(input, output, session) {
           ),
           # SD-4: document the GC% convention where the user sets the filter,
           # since it silently determines which records pass.
-          helpText("GC% = (G+C) / unambiguous bases (A/C/G/T/U); gaps and Ns are excluded from the denominator.")
+          helpText("GC% = (G+C) / unambiguous bases (A/C/G/T/U); gaps and Ns are excluded from the denominator. A sequence with no unambiguous base has no GC% (NA) and is removed if a GC bound is set.")
         )
       },
       fluidRow(
         column(6, numericInput("max_n_count", unknown_label, value = NA, min = 0)),
         column(6, numericInput("max_ambig", "Max ambig %", value = 100, min = 0, max = 100))
-      )
+      ),
+      helpText(if (is_nuc) {
+        "Ambiguous = any character other than A/C/G/T/U, including gaps."
+      } else {
+        "Ambiguous = any character other than the 20 amino acids, including X, * and gaps."
+      })
     )
   })
   
@@ -917,6 +981,7 @@ server <- function(input, output, session) {
       incProgress(0.1, detail = "Computing sequence metrics...")
       df <- compute_metrics(rd, seq_type = st)
       results$n_input <- nrow(df)
+      results$input_had_quality <- any(!is.na(rd$quality))
       results$input_lengths <- df$seq_length
       
       incProgress(0.25, detail = "Applying filters...")
@@ -981,33 +1046,19 @@ server <- function(input, output, session) {
         )
       }
       
-      # Audit trail
-      audit_cols <- c("original_index", "header", "file_source",
-                      "seq_length", "gc_content", "n_count", "pct_ambiguous")
-      
-      dedup_audit <- dedup$all_annotated
-      filt_out <- filt$filtered_out
-      
-      if (nrow(filt_out) > 0) {
-        filt_out$status <- "filtered"
-        filt_out$cluster_id <- NA_integer_
-        filt_out$cluster_size <- NA_integer_
-      }
-      
-      for (col in c(audit_cols, "status")) {
-        if (!col %in% names(dedup_audit)) dedup_audit[[col]] <- NA
-        if (nrow(filt_out) > 0 && !col %in% names(filt_out)) filt_out[[col]] <- NA
-      }
-      
-      results$audit <- rbind(
-        dedup_audit[, c(audit_cols, "status"), drop = FALSE],
-        if (nrow(filt_out) > 0) filt_out[, c(audit_cols, "status"), drop = FALSE]
-      )
+      results$audit <- build_audit(dedup$all_annotated, filt$filtered_out)
       
       incProgress(1, detail = "Done!")
     })
     
     pipeline_out(results)
+
+    if (results$dedup$n_divergent_groups > 0) {
+      showNotification(sprintf(
+        "%s group(s) share a header but not a sequence: %s record(s) removed although their sequence differs from the one kept.",
+        results$dedup$n_divergent_groups, results$dedup$n_removed_different),
+        type = "warning", duration = 15)
+    }
     
     showNotification(
       sprintf("Done: %s input -> %s output",
@@ -1113,6 +1164,16 @@ server <- function(input, output, session) {
       )
   })
   
+  output$cluster_caption <- renderUI({
+    method <- if (is.null(pipeline_out())) input$dedup_method else run_params()$dedup_method
+    p(switch(method,
+             header = "Each row groups records with the same full header; their sequences may differ (Same Sequence = no). ",
+             both = "Each row groups records with the same full header and the same sequence. ",
+             "Each row groups identical sequences. "),
+      tags$b("Retained Header"), " = kept. ",
+      tags$b("Removed Headers"), " = dropped.")
+  })
+
   # --- Cluster table ---------------------------------------------------------
   output$cluster_table <- renderDT({
     res <- pipeline_out()
@@ -1124,7 +1185,8 @@ server <- function(input, output, session) {
     st <- seq_type_resolved()
     len_unit <- if (st == "nucleotide") "bp" else "aa"
     names(cs) <- c("Cluster", "Size", "Retained Header",
-                    paste0("Retained Length (", len_unit, ")"), "Removed Headers")
+                    paste0("Retained Length (", len_unit, ")"), "Removed Headers",
+                    "Same Sequence")
     datatable(cs, options = list(pageLength = 20, scrollX = TRUE,
                                   order = list(list(1, "desc"))),
               rownames = FALSE, filter = "top")
@@ -1161,7 +1223,8 @@ server <- function(input, output, session) {
     unknown_col <- if (st == "nucleotide") "N Count" else "X Count"
     gc_col <- if (st == "nucleotide") "GC%" else "GC% (n/a)"
     names(a) <- c("Index", "Header", "Source", "Length", gc_col,
-                   unknown_col, "Ambig%", "Status")
+                   unknown_col, "Ambig%", "Status", "Cluster", "Cluster Size",
+                   "Filter Reason", "Retained Header")
     datatable(a, options = list(pageLength = 25, scrollX = TRUE),
               rownames = FALSE, filter = "top") |>
       formatStyle("Status", backgroundColor = styleEqual(
@@ -1175,7 +1238,7 @@ server <- function(input, output, session) {
     res <- pipeline_out()
     params <- run_params()
     if (is.null(res) || is.null(params)) return("Run the pipeline to generate a report.")
-    generate_run_report(params, res)
+    generate_run_report(params, res, out_format())
   })
   
   # --- Output preview --------------------------------------------------------
@@ -1205,9 +1268,15 @@ server <- function(input, output, session) {
   output$download_buttons_ui <- renderUI({
     res <- pipeline_out()
     if (is.null(res)) return(NULL)
+    out <- out_format()
     tagList(
       div(class = "section-label", "Downloads"),
-      downloadButton("dl_seqs", "Sequences", class = "btn-dl"),
+      if (is.null(out$error)) {
+        downloadButton("dl_seqs", paste0("Sequences (", toupper(out$format), ")"), class = "btn-dl")
+      } else {
+        div(class = "file-warning", out$error)
+      },
+      if (nzchar(out$note)) div(class = "file-warning", out$note),
       br(), br(),
       downloadButton("dl_audit", "Audit CSV", class = "btn-dl"),
       br(), br(),
@@ -1217,6 +1286,12 @@ server <- function(input, output, session) {
     )
   })
   
+  out_format <- reactive({
+    res <- pipeline_out()
+    req(res)
+    resolve_output(input$output_format, res$dedup$deduped, res$input_had_quality)
+  })
+
   # File names come from the first file that actually loaded.
   output_base <- function() {
     name <- load_info()$files[1]
@@ -1225,14 +1300,13 @@ server <- function(input, output, session) {
 
   output$dl_seqs <- downloadHandler(
     filename = function() {
-      fmt <- if (input$output_format == "auto") input_format() else input$output_format
-      ext <- if (fmt == "fastq") "fastq" else "fasta"
-      base <- output_base()
-      paste0(base, "_deduped.", ext)
+      paste0(output_base(), "_deduped.",
+             if (identical(out_format()$format, "fastq")) "fastq" else "fasta")
     },
     content = function(file) {
       res <- pipeline_out(); req(res)
-      fmt <- if (input$output_format == "auto") input_format() else input$output_format
+      fmt <- out_format()$format
+      req(fmt)
       if (fmt == "fastq") write_fastq_out(res$dedup$deduped, file)
       else write_fasta_out(res$dedup$deduped, file, line_width = input$line_width)
     }
@@ -1266,7 +1340,7 @@ server <- function(input, output, session) {
     },
     content = function(file) {
       res <- pipeline_out(); params <- run_params(); req(res, params)
-      writeLines(generate_run_report(params, res), file)
+      writeLines(generate_run_report(params, res, out_format()), file)
     }
   )
 }

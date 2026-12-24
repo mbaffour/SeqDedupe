@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.0 — December 2026 loop
+
+- Numbers change: FASTQ output no longer invents quality scores. FASTA records used to be written with `I` (Q40) for every base; FASTQ output is now refused when a retained record has no quality, and "Auto" on a FASTA/FASTQ mix writes FASTA and says so.
+- Numbers change: GC% of a sequence with no A/C/G/T/U is NA instead of 0 (`NNNN`, `SSSSWW`). With only Max GC set, such records used to pass; they are now removed, as they already were with Min GC set.
+- A failed upload clears the previous data; reports and file names use the files that loaded.
+- The format is read from the content (FASTQ named `.txt` or `.gz` was parsed as FASTA). FASTQ is read strictly (same rules as SeqSieve); blank lines no longer create fake reads. Parser warnings show on screen and in the run report.
+- Indented headers start a record; comment lines are skipped.
+- Two files with one name are both kept.
+- Emptied number boxes mean "no filter"; a minimum above its maximum is rejected.
+- Records with no sequence can be downloaded and are reported.
+- Uploads up to 500 MB (was 5 MB).
+- The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) went from 244 s to 2 s.
+- Audit CSV gains `cluster_id`, `cluster_size`, `filter_reason`, `retained_header`, in input order. Cluster CSV gains `members_share_sequence`; header groups with different sequences are flagged.
+- Length histogram: figure and legend-key downloads, legend text, place-key-on-figure switch, whole-number bins.
+- Run sits under Upload, says so when there is no file, and scrolls to the results.
+
 ## 0.1.1 — 2026-09 audit fixes
 
 Fixes from the September 2026 sequence-utilities audit (SD-1 through SD-8;

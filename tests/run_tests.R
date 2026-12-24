@@ -395,7 +395,7 @@ with_engine(function(env) {
           length(swatches(pre)$text) == 1)
   check("SEQ-R1-15: legend text names each series and its colour",
         identical(env$legend_text(post), paste0(
-          "Before deduplication (all input) (light grey bars); ",
+          "Before deduplication, all input (light grey bars); ",
           "after filtering and deduplication (green bars).")) &&
           identical(env$legend_text(pre), "Input, before deduplication (blue bars)."),
         env$legend_text(post))

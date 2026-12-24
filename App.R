@@ -1,5 +1,5 @@
 # =============================================================================
-# SeqDedupe v0.1.1
+# SeqDedupe v0.2.0
 # Lightweight sequence deduplication & preprocessing for wet-lab biologists
 #
 # Supports: FASTA / FASTQ
@@ -9,7 +9,7 @@
 # No Bioconductor dependency. Pure base R + digest + ggplot2.
 # =============================================================================
 
-APP_VERSION <- "0.1.1"
+APP_VERSION <- "0.2.0"
 
 # --- Dependencies ------------------------------------------------------------
 # Check for required CRAN packages without mutating the user's library.
@@ -624,7 +624,7 @@ histogram_spec <- function(before, after = NULL, unit = "bp") {
     data.frame(label = "Input, before deduplication",
                colour = HIST_COLOURS[["input"]], stringsAsFactors = FALSE)
   } else {
-    data.frame(label = c("Before deduplication (all input)",
+    data.frame(label = c("Before deduplication, all input",
                          "After filtering and deduplication"),
                colour = HIST_COLOURS[c("before", "after")], stringsAsFactors = FALSE,
                row.names = NULL)

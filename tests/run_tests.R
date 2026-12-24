@@ -304,6 +304,24 @@ with_engine(function(env) {
         refused("seqs.txt", c("Exported from the database", "", ">a", "ACGT")))
 })
 
+# SEQ-V3-02: a .fastq/.fq file that does not start with '@' is refused, even
+# when it starts with '>' (cut at a quality line).
+with_engine(function(env) {
+  cut_qual <- cut_reads[-(1:2)]
+  for (name in c("slice_qual.fastq", "slice_qual.FQ.gz")) {
+    x <- do.call(load_named, c(list(env), stats::setNames(list(cut_qual), name)))
+    check(sprintf("SEQ-V3-02: %s starting at a quality line is refused", name),
+          is.null(x$data) && length(x$errors) == 1 &&
+            grepl(name, x$errors, fixed = TRUE) && grepl("start with '@'", x$errors, fixed = TRUE),
+          paste(c(x$errors, x$data$sequence), collapse = " | "))
+  }
+  whole <- load_named(env, "whole.fastq" = c("@r1 a", cut_reads))
+  check("SEQ-V3-02: the same reads, not cut, load from a .fastq",
+        identical(whole$data$sequence, c("ACGTACGT", "TTTTACGT", "GGGGACGT", "CCCCACGT")) &&
+          identical(whole$format, "fastq"),
+        paste(c(whole$errors, whole$data$sequence), collapse = " | "))
+})
+
 # SEQ-V1-05: a file that is not UTF-8 is named in the message.
 with_engine(function(env) {
   f <- tempfile()

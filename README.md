@@ -17,7 +17,7 @@ SeqDedupe gives you:
 
 ## Features
 
-- **FASTA and FASTQ support** — reads `.fasta`, `.fa`, `.fna`, `.faa`, `.fas`, `.fastq`, `.fq`, `.txt` and `.gz`; the format comes from the content; quality scores are preserved and never made up
+- **FASTA and FASTQ support** — reads `.fasta`, `.fa`, `.fna`, `.faa`, `.fas`, `.fastq`, `.fq`, `.txt` and `.gz`; the format comes from the content, except that a `.fastq` / `.fq` file must start with `@`; quality scores are preserved and never made up
 - **Nucleotide and protein sequences** — auto-detects sequence type; adapts filters (GC% for DNA, X-count for protein) and labels (bp vs aa) accordingly
 - **Multi-file upload** — merge and deduplicate across multiple files
 - **Pre-deduplication filtering** — min/max length, GC% range (nucleotide), max N/X count, ambiguous residue threshold
@@ -95,8 +95,9 @@ Output: deduplicated sequences + reports
 
 ## Input rules
 
+- A `.fastq` or `.fq` file (also gzipped) that does not start with `@` is refused, never read as FASTA.
 - FASTQ must be four lines per record. Blank lines between records are skipped. A wrong header or `+` line, or a sequence and quality of different lengths (including wrapped FASTQ), refuses that file with the line number; an incomplete last record is dropped with a warning.
-- FASTA lines starting with `;` or `#`, and text before the first header, are skipped with a warning.
+- FASTA lines starting with `;` or `#` are skipped with a warning. So is text before the first header in a FASTA-named file (`.fasta`, `.fa`, `.fna`, `.faa`, `.fas`, `.ffn`); a `.txt` or other file must start with `>` or `@`.
 - FASTQ output needs a quality string for every retained record. With FASTA and FASTQ mixed, "Auto" writes FASTA and says the qualities are dropped.
 - GC% is undefined (NA) for a sequence with no A/C/G/T/U. Such records pass while the GC filter is off and are removed once a GC bound is set.
 - "Ambiguous" means any character other than A/C/G/T/U (nucleotide) or the 20 amino acids (protein); gaps count.

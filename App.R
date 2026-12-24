@@ -170,8 +170,9 @@ parse_fastq <- function(filepath, source_name = "file") {
   )
 }
 
-# The first non-blank, non-comment line decides the format; the file extension
-# only breaks the tie for a FASTA-named file with text above its first header.
+# The first non-blank, non-comment line decides the format, except that a
+# .fastq/.fq file must start with '@'. The file extension also breaks the tie
+# for a FASTA-named file with text above its first header.
 detect_format <- function(filepath, filename = filepath) {
   con <- file(filepath, "r")
   on.exit(close(con))
@@ -183,9 +184,15 @@ detect_format <- function(filepath, filename = filepath) {
     hit <- chunk[!is_blank(chunk) & !grepl("^[[:space:]]*[;#]", chunk, useBytes = TRUE)]
     if (length(hit) > 0) { first <- sub("^[[:space:]]+", "", hit[1], useBytes = TRUE); break }
   }
+  ext <- tolower(tools::file_ext(sub("\\.gz$", "", filename, ignore.case = TRUE)))
+  # A FASTQ cut at a quality line can start with '>': never read it as FASTA.
+  if (ext %in% c("fastq", "fq") && !startsWith(first, "@")) {
+    stop(sprintf(
+      "'%s' is named as FASTQ but does not start with '@'. It may have been cut part-way through a record.",
+      filename), call. = FALSE)
+  }
   if (startsWith(first, ">")) return("fasta")
   if (startsWith(first, "@")) return("fastq")
-  ext <- tolower(tools::file_ext(sub("\\.gz$", "", filename, ignore.case = TRUE)))
   if (ext %in% c("fasta", "fa", "fna", "faa", "fas", "ffn") &&
       any(grepl("^[[:space:]]*>", read_seq_lines(filepath), useBytes = TRUE))) {
     return("fasta")

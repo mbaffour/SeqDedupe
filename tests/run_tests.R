@@ -7,7 +7,8 @@
 # alongside a Shiny `ui`/`server`. We evaluate ONLY the engine-function
 # portion of App.R (everything before the `ui <- fluidPage(...)` line) in a
 # fresh environment, the same technique the original read-only audit used --
-# the Shiny UI is never loaded.
+# no app is started. (The SEQ-V1-01 test near
+# the end evaluates the whole file to drive the server function.)
 #
 # Run: Rscript tests/run_tests.R
 

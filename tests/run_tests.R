@@ -278,19 +278,30 @@ with_engine(function(env) {
         identical(seen, want), paste(seen, collapse = " | "))
 })
 
-# SEQ-V1-03: a .txt FASTA with text above its first header loads; a FASTQ with
-# such text is refused, never read as FASTA.
+# SEQ-V3-01: a .txt or extensionless file that starts with neither '>' nor '@'
+# is refused. A later '>' line (a quality line, a preamble, a report) does not
+# make it FASTA. cut_reads: four reads, the first header line missing.
+cut_reads <- c("ACGTACGT", "+", ">1>AIIII", "@r2 b", "TTTTACGT", "+", "IIIIIIII",
+               "@r3 c", "GGGGACGT", "+", ">>1AFFFF", "@r4 d", "CCCCACGT", "+", "IIIIIIII")
 with_engine(function(env) {
-  pre <- c("Exported from the database", "", ">a", "ACGT", ">b", "GG")
-  x <- load_named(env, "seqs.txt" = pre)
-  check("SEQ-V1-03: a .txt FASTA with a preamble loads, with a warning",
-        identical(x$data$sequence, c("ACGT", "GG")) && identical(x$format, "fasta") &&
-          any(grepl("before the first FASTA header", x$warnings)),
-        paste(c(x$errors, x$data$sequence), collapse = " | "))
-  q <- load_named(env, "reads.txt" = c("run 7", "@r1", "ACGT", "+", ">II>", "@r2", "GG", "+", "II"))
-  check("SEQ-V1-03: a .txt FASTQ with a preamble is refused, not read as FASTA",
-        is.null(q$data) && length(q$errors) == 1,
-        paste(c(q$errors, q$data$sequence), collapse = " | "))
+  refused <- function(name, lines) {
+    x <- do.call(load_named, c(list(env), stats::setNames(list(lines), name)))
+    is.null(x$data) && length(x$errors) == 1 && grepl(name, x$errors, fixed = TRUE)
+  }
+  whole <- c("@r1 a", cut_reads)
+  got <- c(
+    cut_txt = refused("slice_seq.txt", cut_reads),
+    cut_no_extension = refused("slice_seq", cut_reads),
+    preamble = refused("pre_gt.txt", c("run 7", "> exported from the sequencer", whole)),
+    blast = refused("blast.txt", c("BLASTN 2.16.0+", "", "Query= q1", "",
+                                   ">subj1 test", "Length=500", "",
+                                   "Query  1  ACGTACGT  8", "Sbjct  1  ACGTACGT  8"))
+  )
+  check("SEQ-V3-01: a .txt that starts with neither '>' nor '@' is not read as FASTA",
+        all(got), paste(names(got)[!got], collapse = ", "))
+  # Open limitation: such a .txt FASTA is refused too (0.1.1 loaded it).
+  check("SEQ-V3-01: a .txt FASTA with text above its first header is refused (open)",
+        refused("seqs.txt", c("Exported from the database", "", ">a", "ACGT")))
 })
 
 # SEQ-V1-05: a file that is not UTF-8 is named in the message.

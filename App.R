@@ -170,9 +170,8 @@ parse_fastq <- function(filepath, source_name = "file") {
   )
 }
 
-# The first non-blank, non-comment line decides the format. When it is neither
-# '>' nor '@' (text above the first record), the extension helps: a FASTA-named
-# file is FASTA, and in a .txt the first '>' or '@' line decides.
+# The first non-blank, non-comment line decides the format; the file extension
+# only breaks the tie for a FASTA-named file with text above its first header.
 detect_format <- function(filepath, filename = filepath) {
   con <- file(filepath, "r")
   on.exit(close(con))
@@ -190,18 +189,6 @@ detect_format <- function(filepath, filename = filepath) {
   if (ext %in% c("fasta", "fa", "fna", "faa", "fas", "ffn") &&
       any(grepl("^[[:space:]]*>", read_seq_lines(filepath), useBytes = TRUE))) {
     return("fasta")
-  }
-  if (ext %in% c("txt", "")) {
-    lines <- read_seq_lines(filepath)
-    lines <- lines[!is_blank(lines) & !grepl("^[[:space:]]*[;#]", lines, useBytes = TRUE)]
-    mark <- grep("^[[:space:]]*[>@]", lines, useBytes = TRUE)
-    if (length(mark) > 0) {
-      # A FASTQ goes to parse_fastq, which refuses the preamble with its line.
-      if (grepl("^[[:space:]]*@", lines[mark[1]], useBytes = TRUE)) return("fastq")
-      # Require a sequence line, so prose that happens to hold ">" is refused.
-      after <- lines[-seq_len(mark[1])]
-      if (any(!grepl("^[[:space:]]*>", after, useBytes = TRUE))) return("fasta")
-    }
   }
   stop(sprintf("'%s' is neither FASTA (first line starts with '>') nor FASTQ (starts with '@').",
                filename), call. = FALSE)

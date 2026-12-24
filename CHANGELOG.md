@@ -3,7 +3,7 @@
 ## 0.2.1 — December 2026 loop, round 3
 
 - Numbers change: blank lines at the end of a FASTQ whose last record is cut off no longer matter. `@r1` / `ACGT` / `+` / `IIII` / `@r2` / `TT` followed by two blank lines gave 2 records in 0.1.1 (`TT` with no quality) and refused the file in 0.2.0; it now gives 1 record and a warning.
-- A `.txt` FASTA with text above its first header loads again (with a warning); 0.2.0 refused it. A `.txt` FASTQ with such text is still refused, never read as FASTA.
+- Numbers change: a `.txt` or extensionless file whose first line (blank and `;` / `#` lines aside) starts with neither `>` nor `@` is refused. A four-read FASTQ in such a file, cut so that its first header line is missing, gave 2 invented records in 0.1.1. This also refuses a `.txt` FASTA with text above its first header, which 0.1.1 loaded (still open). A `.txt` file that starts with `>` is still read as FASTA, even when it is a FASTQ cut at a quality line (still open).
 - Error messages for a file that is not UTF-8 name the file again (0.2.0 showed only R's message).
 - The figure, legend-key and legend-text controls appear once a file is loaded; before that the buttons gave a failed download.
 - Two uploaded files can no longer end up with the same name in the audit trail (e.g. `a`, `a` and a file really called `a (2)`).

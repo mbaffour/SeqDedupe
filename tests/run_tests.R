@@ -316,6 +316,43 @@ with_engine(function(env) {
         paste(c(a, "/", b), collapse = " | "))
 })
 
+# SEQ-V1-06: files of complete records are read without the record-by-record
+# loop. A blank line at the end forces the loop, so both must give the same
+# records, errors and warnings.
+with_engine(function(env) {
+  read <- function(lines) {
+    f <- tempfile()
+    writeBin(charToRaw(enc2utf8(paste0(lines, "\n", collapse = ""))), f)
+    warned <- character()
+    out <- tryCatch(withCallingHandlers(env$parse_fastq(f, "t"), warning = function(w) {
+      warned <<- c(warned, conditionMessage(w)); invokeRestart("muffleWarning")
+    }), error = function(e) conditionMessage(e))
+    list(out, warned)
+  }
+  set.seed(6)
+  pick <- function(x) sample(x, 1)
+  record <- function(i) {
+    s <- pick(c("ACGT", "AC GT", "GG\tA", "TT\u00a0A", "AC\u2003G", "NNNN", "ACGTA"))
+    c(paste0("@r", i), s, "+", pick(c(s, s, s, "II II", "III")))
+  }
+  same <- TRUE
+  kinds <- c(data = 0L, error = 0L)
+  for (trial in 1:300) {
+    lines <- unlist(lapply(seq_len(pick(1:4)), record))
+    if (trial %% 3L == 0L) lines[pick(seq_along(lines))] <- pick(c("", "x", "@y", "+"))
+    fast <- read(lines)
+    same <- same && identical(fast, read(c(lines, "")))
+    k <- if (is.data.frame(fast[[1]])) "data" else "error"
+    kinds[k] <- kinds[k] + 1L
+  }
+  check("SEQ-V1-06: the quick FASTQ read gives what the record-by-record read gives",
+        same && all(kinds > 20), paste(same, paste(kinds, collapse = "/")))
+  odd <- c("ACGT", "", "A C\tG T", "II II", "\u00a0A\u2003C", "caf\u00e9 x", "a\vb\fc", "!~ ")
+  check("SEQ-V1-06: spaces are still stripped from the lines that hold them",
+        identical(env$strip_space(odd), gsub("[[:space:]]", "", odd)),
+        paste(env$strip_space(odd), collapse = "|"))
+})
+
 # SEQ-R1-03 / 08: emptied boxes and records with no sequence.
 with_engine(function(env) {
   df <- env$compute_metrics(data.frame(header = c("a", "b"), sequence = c("ACGT", "GG"),

@@ -7,6 +7,7 @@
 - Error messages for a file that is not UTF-8 name the file again (0.2.0 showed only R's message).
 - The figure, legend-key and legend-text controls appear once a file is loaded; before that the buttons gave a failed download.
 - Two uploaded files can no longer end up with the same name in the audit trail (e.g. `a`, `a` and a file really called `a (2)`).
+- Reading FASTQ is fast again: 400,000 reads (125 MB, no blank lines) read in 3.6 to 5.1 s, against 6.1 to 10.4 s in 0.1.1 and 12.0 to 16.9 s in 0.2.0 (three runs each, load average 65 to 100). A file with blank lines between records is still read record by record.
 
 ## 0.2.0 — December 2026 loop
 

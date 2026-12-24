@@ -85,13 +85,9 @@ parse_fasta <- function(filepath, source_name = "file") {
              file_source = source_name, stringsAsFactors = FALSE)
 }
 
-parse_fastq <- function(filepath, source_name = "file") {
-  # Records are four lines: @header / sequence / + / quality. Blank lines are
-  # skipped only where a header is expected (a zero-length read has blank
-  # sequence and quality lines). A record that fails any check stops the whole
-  # file: guessing where the next record starts invents reads. SeqSieve's
-  # fastqParser.js applies the same rules.
-  lines <- read_seq_lines(filepath)
+# Line numbers of the record headers, reading one record at a time. This is the
+# path that skips blank lines and names the line of a damaged record.
+fastq_record_starts <- function(lines, source_name) {
   n_lines <- length(lines)
   blank <- is_blank(lines)
   starts <- integer(n_lines %/% 4L + 1L)
@@ -125,11 +121,37 @@ parse_fastq <- function(filepath, source_name = "file") {
     starts[k] <- i
     i <- i + 4L
   }
-  if (k == 0L) return(NULL)
-  idx <- starts[seq_len(k)]
+  starts[seq_len(k)]
+}
 
-  sequence <- gsub("[[:space:]]", "", lines[idx + 1L])
-  quality <- gsub("[[:space:]]", "", lines[idx + 3L])
+# gsub("[[:space:]]", "", x), run only on the lines that hold something other
+# than printable ASCII: on every line it was most of the time taken to read reads.
+strip_space <- function(x) {
+  odd <- grepl("[^!-~]", x, perl = TRUE, useBytes = TRUE)
+  x[odd] <- gsub("[[:space:]]", "", x[odd])
+  x
+}
+
+parse_fastq <- function(filepath, source_name = "file") {
+  # Records are four lines: @header / sequence / + / quality. Blank lines are
+  # skipped only where a header is expected (a zero-length read has blank
+  # sequence and quality lines). A record that fails any check stops the whole
+  # file: guessing where the next record starts invents reads. SeqSieve's
+  # fastqParser.js applies the same rules.
+  lines <- read_seq_lines(filepath)
+  n_lines <- length(lines)
+  idx <- NULL
+  # A file of complete four-line records with no stray lines needs no loop.
+  if (n_lines >= 4L && n_lines %% 4L == 0L && !is_blank(lines[n_lines])) {
+    first <- seq.int(1L, n_lines, by = 4L)
+    if (isTRUE(all(startsWith(lines[first], "@"))) &&
+        isTRUE(all(startsWith(lines[first + 2L], "+")))) idx <- first
+  }
+  if (is.null(idx)) idx <- fastq_record_starts(lines, source_name)
+  if (length(idx) == 0L) return(NULL)
+
+  sequence <- strip_space(lines[idx + 1L])
+  quality <- strip_space(lines[idx + 3L])
   bad <- which(nchar(sequence, type = "bytes") != nchar(quality, type = "bytes"))
   if (length(bad) > 0) {
     b <- bad[1]

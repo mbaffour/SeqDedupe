@@ -22,8 +22,8 @@
 - Emptied number boxes mean "no filter"; a minimum above its maximum is rejected.
 - Records with no sequence can be downloaded and are reported.
 - Uploads up to 500 MB (was 5 MB).
-- The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) took 94 to 244 s before, depending on machine load, and 2 to 4 s after.
-- Reading FASTQ is slower because each record is now checked: 400,000 reads (125 MB) read in 4.4 s before and 6.9 to 8.3 s after on a heavily loaded Mac.
+- The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) took 94 to 297 s before, depending on machine load, and 2 to 4 s after.
+- Reading FASTQ was slower in this version because records were checked one at a time (fixed in 0.2.1).
 - A run whose filters remove every record says so and leaves no result cards (it used to add a "NULL output" message and NULL cards).
 - Audit CSV gains `cluster_id`, `cluster_size`, `filter_reason`, `retained_header`, in input order. Cluster CSV gains `members_share_sequence`; header groups with different sequences are flagged.
 - Length histogram: figure and legend-key downloads, legend text, place-key-on-figure switch, whole-number bins. The bars are now opaque, so the key shows exactly the colours in the figure.

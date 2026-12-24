@@ -97,13 +97,18 @@ parse_fastq <- function(filepath, source_name = "file") {
   starts <- integer(n_lines %/% 4L + 1L)
   k <- 0L
   i <- 1L
+  last <- max(0L, which(!blank))   # last line that is not blank
   while (i <= n_lines) {
     if (blank[i]) { i <- i + 1L; next }
-    if (i + 3L > n_lines) {
-      # SD-5: warn and drop an incomplete final record.
+    # SD-5: warn and drop an incomplete final record, i.e. fewer than four lines
+    # before the trailing blank lines. The exception is a zero-length read,
+    # whose own sequence and quality lines are blank.
+    empty_read <- i + 3L <= n_lines && blank[i + 1L] &&
+      startsWith(lines[i + 2L], "+") && blank[i + 3L]
+    if (i + 3L > n_lines || (i + 3L > last && !empty_read)) {
       warning(sprintf(
-        "FASTQ file '%s': the last %d line(s) do not form a complete record (line count not a multiple of 4) and were dropped.",
-        source_name, n_lines - i + 1L), call. = FALSE)
+        "FASTQ file '%s': the last %d line(s) do not form a complete record (the file ends before its four lines are filled) and were dropped.",
+        source_name, last - i + 1L), call. = FALSE)
       break
     }
     if (!startsWith(lines[i], "@")) {

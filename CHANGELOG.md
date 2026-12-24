@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — December 2026 loop, round 3
+
+- Numbers change: blank lines at the end of a FASTQ whose last record is cut off no longer matter. `@r1` / `ACGT` / `+` / `IIII` / `@r2` / `TT` followed by two blank lines gave 2 records in 0.1.1 (`TT` with no quality) and refused the file in 0.2.0; it now gives 1 record and a warning.
+
 ## 0.2.0 — December 2026 loop
 
 - Numbers change: FASTQ output no longer invents quality scores. FASTA records used to be written with `I` (Q40) for every base; FASTQ output is now refused when a retained record has no quality, and "Auto" on a FASTA/FASTQ mix writes FASTA and says so.

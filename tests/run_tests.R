@@ -165,7 +165,7 @@ with_engine(function(env) {
     }
   )
   check("SD-5: a truncated FASTQ file emits a warning",
-        warned && grepl("not a multiple of 4", warning_msg),
+        warned && grepl("do not form a complete record", warning_msg),
         sprintf("warned=%s, msg=%s", warned, warning_msg))
   check("SD-5: the truncated trailing record is dropped, not read as NA",
         nrow(df) == 2 && !anyNA(df$sequence) && !anyNA(df$quality),
@@ -257,6 +257,25 @@ with_engine(function(env) {
   cr <- tempfile(); writeBin(charToRaw(">a\rACGT\r>b\rGG\r"), cr)
   check("SeqDedupe reads CR-only line endings",
         identical(env$load_sequence_files(cr, "m.fasta")$data$sequence, c("ACGT", "GG")))
+})
+
+# SEQ-V1-03: trailing blank lines after an incomplete last record. Same inputs
+# and answers as SeqSieve's validationTests.js.
+with_engine(function(env) {
+  read <- function(tail) {
+    f <- tempfile()
+    writeBin(charToRaw(paste0("@r1\nACGT\n+\nIIII\n", tail)), f)
+    x <- env$load_sequence_files(f, "t.fastq")
+    if (length(x$errors) > 0) return("refused")
+    paste0(paste(x$data$header, x$data$sequence, sep = ":", collapse = ","),
+           if (any(grepl("dropped", x$warnings))) " dropped" else "")
+  }
+  seen <- vapply(c("@r2\nTT\n\n\n", "@r2\nTT\n\n\n\n", "@r2\nTT\n+\n\n\n",
+                   "@e\n\n+\n\n", "@e\n\n+\n\n\n\n",
+                   "@r2\nTTTT\n+\nII\n\n\n"), read, character(1), USE.NAMES = FALSE)
+  want <- c(rep("r1:ACGT dropped", 3), rep("r1:ACGT,e:", 2), "refused")
+  check("SEQ-V1-03: trailing blank lines do not turn a truncated last record into an error",
+        identical(seen, want), paste(seen, collapse = " | "))
 })
 
 # SEQ-R1-03 / 08: emptied boxes and records with no sequence.

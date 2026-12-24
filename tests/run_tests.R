@@ -280,5 +280,41 @@ with_engine(function(env) {
         e == "" && identical(readLines(out), c(">a", "", ">b", "ACGTAC", ">c", "")), e)
 })
 
+# SEQ-R1-06: the upload limit is raised above Shiny's 5 MB default.
+check("SEQ-R1-06: shiny.maxRequestSize allows a 500 MB upload",
+      identical(getOption("shiny.maxRequestSize"), 500 * 1024^2))
+
+# SEQ-R1-07: the fast cluster summary equals the row-by-row definition.
+with_engine(function(env) {
+  set.seed(7)
+  n <- 600
+  df <- data.frame(
+    header = sample(paste0("h", 1:250), n, TRUE),
+    sequence = sample(c(replicate(120, paste(sample(c("A", "C", "G", "T"), 8, TRUE), collapse = "")),
+                        "acgt", "ACGT"), n, TRUE),
+    stringsAsFactors = FALSE)
+  df <- env$compute_metrics(df)
+  reference <- function(a) {
+    ids <- unique(a$cluster_id[a$cluster_size > 1])
+    do.call(rbind, lapply(ids, function(cid) {
+      m <- a[a$cluster_id == cid, ]
+      k <- m[m$status == "retained", ]
+      data.frame(cluster_id = cid, cluster_size = nrow(m), retained_header = k$header[1],
+                 retained_length = k$seq_length[1],
+                 removed_headers = paste(m$header[m$status == "removed_duplicate"], collapse = "; "),
+                 stringsAsFactors = FALSE)
+    }))
+  }
+  same <- logical()
+  for (method in c("sequence", "header", "both")) for (keep in c("first", "last")) {
+    r <- env$deduplicate_seqs(df, method = method, keep = keep)
+    cs <- r$cluster_summary[, c("cluster_id", "cluster_size", "retained_header",
+                                "retained_length", "removed_headers")]
+    same <- c(same, identical(cs, reference(r$all_annotated)))
+  }
+  check("SEQ-R1-07: cluster summary is identical to the reference for every method and keep",
+        all(same), paste(same, collapse = " "))
+})
+
 cat(sprintf("\n%d passed, %d failed (of %d)\n", pass_count, fail_count, pass_count + fail_count))
 quit(status = if (fail_count > 0) 1 else 0)

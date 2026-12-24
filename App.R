@@ -383,19 +383,24 @@ deduplicate_seqs <- function(df, method = "sequence", keep = "first",
   
   dup_cluster_ids <- unique(df$cluster_id[df$cluster_size > 1])
   cluster_summary <- if (length(dup_cluster_ids) > 0) {
-    do.call(rbind, lapply(dup_cluster_ids, function(cid) {
-      members <- df[df$cluster_id == cid, ]
-      retained <- members[members$status == "retained", ]
-      data.frame(
-        cluster_id = cid,
-        cluster_size = nrow(members),
-        retained_header = retained$header[1],
-        retained_length = retained$seq_length[1],
-        removed_headers = paste(
-          members$header[members$status == "removed_duplicate"], collapse = "; "),
-        stringsAsFactors = FALSE
-      )
-    }))
+    # One pass over the table: looking each cluster up by scanning every row
+    # made this quadratic (minutes at 100,000 reads). Cluster ids are numbered
+    # by first appearance, so split() keeps the previous row order.
+    in_dup <- df$cluster_size > 1
+    kept <- which(in_dup & !is_dup)
+    kept <- kept[match(dup_cluster_ids, df$cluster_id[kept])]
+    gone <- which(in_dup & is_dup)
+    removed_headers <- vapply(
+      split(df$header[gone], factor(df$cluster_id[gone], levels = dup_cluster_ids)),
+      paste, character(1), collapse = "; ", USE.NAMES = FALSE)
+    data.frame(
+      cluster_id = dup_cluster_ids,
+      cluster_size = df$cluster_size[kept],
+      retained_header = df$header[kept],
+      retained_length = df$seq_length[kept],
+      removed_headers = removed_headers,
+      stringsAsFactors = FALSE
+    )
   } else {
     data.frame(cluster_id = integer(0), cluster_size = integer(0),
                retained_header = character(0), retained_length = integer(0),
@@ -527,6 +532,11 @@ generate_run_report <- function(params, results) {
 # UI
 # =============================================================================
 
+# Shiny refuses uploads over 5 MB unless told otherwise.
+max_upload_mb <- suppressWarnings(as.numeric(Sys.getenv("SEQDEDUPE_MAX_UPLOAD_MB", "500")))
+if (is.na(max_upload_mb) || max_upload_mb <= 0) max_upload_mb <- 500
+options(shiny.maxRequestSize = max_upload_mb * 1024^2)
+
 ui <- fluidPage(
   tags$head(tags$style(HTML("
     body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #f5f6fa; }
@@ -632,6 +642,7 @@ ui <- fluidPage(
                   multiple = TRUE,
                   accept = c(".fasta", ".fa", ".fna", ".faa", ".fas",
                              ".fastq", ".fq", ".txt", ".gz")),
+        helpText(sprintf("Up to %s MB per upload.", format(max_upload_mb))),
         uiOutput("file_warning_ui"),
         
         div(class = "section-label", "Sequence Type"),

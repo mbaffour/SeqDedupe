@@ -195,5 +195,68 @@ with_engine(function(env) {
         "README.md does not mention SeqSieve")
 }
 
+# -----------------------------------------------------------------------
+# December 2026 loop: upload handling (SEQ-R1-01, 04, 09, 10, 21).
+# -----------------------------------------------------------------------
+load_named <- function(env, ...) {
+  files <- list(...)
+  paths <- vapply(files, tmp_file, character(1))
+  env$load_sequence_files(unname(paths), names(files))
+}
+err_of <- function(expr) tryCatch({ expr; "" }, error = function(e) conditionMessage(e))
+
+with_engine(function(env) {
+  bad <- load_named(env, "bad.fasta" = "not sequences")
+  check("SEQ-R1-01: an unreadable upload yields no data and no file name",
+        is.null(bad$data) && length(bad$files) == 0 && grepl("bad.fasta", bad$errors))
+  both <- load_named(env, "bad.fasta" = "nothing", "good.fasta" = c(">a", "ACGT"))
+  check("SEQ-R1-01: only files that loaded are named",
+        identical(both$files, "good.fasta") && length(both$errors) == 1)
+
+  fq <- c("@r1", "ACGT", "+", ">II>", "@r2", "TTTT", "+", "IIII")
+  txt <- load_named(env, "reads.txt" = fq)
+  check("SEQ-R1-04: FASTQ named .txt is read as FASTQ",
+        identical(txt$format, "fastq") && identical(txt$data$sequence, c("ACGT", "TTTT")),
+        paste(txt$data$sequence, collapse = ","))
+  gz <- tempfile(); con <- gzfile(gz, "w"); writeLines(fq, con); close(con)
+  z <- env$load_sequence_files(gz, "reads.fastq.gz")
+  check("SEQ-R1-04: gzipped FASTQ is read as FASTQ",
+        identical(z$format, "fastq") && nrow(z$data) == 2)
+  other <- load_named(env, "notes.txt" = c("hello", ">not really"))
+  check("SEQ-R1-04: a .txt that is neither format is refused by name",
+        is.null(other$data) && grepl("notes.txt", other$errors))
+
+  same <- load_named(env, "contigs.fasta" = c(">a", "AC", ">b", "GT"),
+                     "contigs.fasta" = c(">c", "TT"))
+  check("SEQ-R1-09: two files with one name are both kept and told apart",
+        nrow(same$data) == 3 &&
+          identical(unique(same$data$file_source), c("contigs.fasta", "contigs.fasta (2)")))
+
+  blank <- load_named(env, "a.fastq" = c("", "@r1", "ACGT", "+", "IIII", "",
+                                         "@r2", "TTTT", "+", "@III", "@r3", "GGGG", "+", "@@@@"))
+  check("SEQ-R1-10: blank lines between FASTQ records lose and invent nothing",
+        identical(blank$data$header, c("r1", "r2", "r3")) &&
+          identical(blank$data$sequence, c("ACGT", "TTTT", "GGGG")))
+  zero <- load_named(env, "z.fastq" = c("@e", "", "+", "", "@r", "AC", "+", "II"))
+  check("SEQ-R1-10: a zero-length read is kept", identical(zero$data$sequence, c("", "AC")))
+  wrapped <- load_named(env, "w.fastq" = c("@r1", "ACGT", "ACGT", "+", "IIII", "IIII"))
+  check("SEQ-R1-10: wrapped FASTQ is refused naming the line",
+        is.null(wrapped$data) && grepl("line 3", wrapped$errors), wrapped$errors)
+  short <- load_named(env, "s.fastq" = c("@r1", "ACGTAC", "+", "III"))
+  check("SEQ-R1-10: a length mismatch is refused naming the record",
+        is.null(short$data) && grepl("r1", short$errors), short$errors)
+  cut <- load_named(env, "t.fastq" = c("@r1", "ACGT", "+", "IIII", "@r2", "TT"))
+  check("SEQ-R1-10: a truncated tail is reported to the app, not only the console",
+        nrow(cut$data) == 1 && any(grepl("dropped", cut$warnings)))
+
+  ind <- load_named(env, "i.fasta" = c(">a", "ACGT", "  >b", ";note", "GGGG", "#x"))
+  check("SEQ-R1-21: indented headers start a record; comment lines are skipped and reported",
+        identical(ind$data$sequence, c("ACGT", "GGGG")) && any(grepl("2 comment", ind$warnings)),
+        paste(ind$data$sequence, collapse = ","))
+  cr <- tempfile(); writeBin(charToRaw(">a\rACGT\r>b\rGG\r"), cr)
+  check("SeqDedupe reads CR-only line endings",
+        identical(env$load_sequence_files(cr, "m.fasta")$data$sequence, c("ACGT", "GG")))
+})
+
 cat(sprintf("\n%d passed, %d failed (of %d)\n", pass_count, fail_count, pass_count + fail_count))
 quit(status = if (fail_count > 0) 1 else 0)

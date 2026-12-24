@@ -40,73 +40,185 @@ library(ggplot2)
 # CORE ENGINE
 # =============================================================================
 
-parse_fasta <- function(filepath, source_name = "file") {
+read_seq_lines <- function(filepath) {
+  # readLines() splits on LF, CRLF and CR and gunzips transparently.
   lines <- readLines(filepath, warn = FALSE)
-  lines <- lines[nchar(trimws(lines)) > 0]
-  
-  header_idx <- which(startsWith(lines, ">"))
+  if (length(lines) > 0) lines[1] <- sub("^\ufeff", "", lines[1])
+  lines
+}
+
+is_blank <- function(x) !grepl("[^[:space:]]", x, useBytes = TRUE)
+
+parse_fasta <- function(filepath, source_name = "file") {
+  lines <- read_seq_lines(filepath)
+  lines <- lines[!is_blank(lines)]
+
+  # An indented ">" line is still a header; merging it into the previous
+  # sequence produced records such as "ACGT>bGGGG".
+  is_header <- grepl("^[[:space:]]*>", lines, useBytes = TRUE)
+  header_idx <- which(is_header)
   if (length(header_idx) == 0) return(NULL)
-  
-  n <- length(header_idx)
-  headers <- sub("^>", "", lines[header_idx])
-  sequences <- character(n)
-  
-  for (i in seq_len(n)) {
-    start <- header_idx[i] + 1L
-    end <- if (i < n) header_idx[i + 1L] - 1L else length(lines)
-    if (start <= end) {
-      # SD-2: strip internal/trailing whitespace from each sequence line before
-      # concatenating. Trailing spaces on wrapped FASTA lines (common after a
-      # file has passed through Word/Excel/copy-paste) previously survived
-      # into the sequence, inflating seq_length, deflating gc_content, and
-      # changing the dedup hash so an otherwise-identical duplicate was missed.
-      sequences[i] <- paste0(gsub("[[:space:]]", "", lines[start:end]), collapse = "")
-    }
+
+  n_before <- header_idx[1] - 1L
+  if (n_before > 0) {
+    warning(sprintf("'%s': ignored %d line(s) before the first FASTA header.",
+                    source_name, n_before), call. = FALSE)
   }
-  
+  is_comment <- !is_header & grepl("^[[:space:]]*[;#]", lines, useBytes = TRUE)
+  is_comment[seq_len(n_before)] <- FALSE
+  if (any(is_comment)) {
+    warning(sprintf("'%s': ignored %d comment line(s) starting with ';' or '#'.",
+                    source_name, sum(is_comment)), call. = FALSE)
+  }
+
+  n <- length(header_idx)
+  headers <- sub("^[[:space:]]*>", "", lines[header_idx])
+  record_of <- cumsum(is_header)
+  keep <- !is_header & !is_comment & record_of > 0
+  # SD-2: strip internal/trailing whitespace before concatenating, so stray
+  # spaces cannot change seq_length, gc_content or the dedup key.
+  chunks <- split(gsub("[[:space:]]", "", lines[keep]),
+                  factor(record_of[keep], levels = seq_len(n)))
+  sequences <- vapply(chunks, paste, character(1), collapse = "", USE.NAMES = FALSE)
+
   data.frame(header = headers, sequence = sequences,
              file_source = source_name, stringsAsFactors = FALSE)
 }
 
 parse_fastq <- function(filepath, source_name = "file") {
-  # NOTE: assumes strict 4-line FASTQ records (header / sequence / '+' /
-  # quality). Multi-line sequence or quality blocks are not supported; such
-  # files should be reformatted to 4-line records before upload.
-  lines <- readLines(filepath, warn = FALSE)
+  # Records are four lines: @header / sequence / + / quality. Blank lines are
+  # skipped only where a header is expected (a zero-length read has blank
+  # sequence and quality lines). A record that fails any check stops the whole
+  # file: guessing where the next record starts invents reads. SeqSieve's
+  # fastqParser.js applies the same rules.
+  lines <- read_seq_lines(filepath)
   n_lines <- length(lines)
-  if (n_lines < 4) return(NULL)
-
-  # SD-5: a truncated final record (line count not a multiple of 4) used to
-  # index past the end of `lines`, producing NA sequence/quality with no
-  # warning; nchar(NA) == 2 in R, so the bogus record then quietly
-  # participated in length filtering and hashing. Warn, and drop any record
-  # whose 4 lines would run past EOF instead of reading NAs.
-  if (n_lines %% 4L != 0L) {
-    warning(sprintf(
-      "FASTQ file '%s' has %d lines, not a multiple of 4; the trailing %d line(s) do not form a complete record and were dropped.",
-      source_name, n_lines, n_lines %% 4L
-    ), call. = FALSE)
+  blank <- is_blank(lines)
+  starts <- integer(n_lines %/% 4L + 1L)
+  k <- 0L
+  i <- 1L
+  while (i <= n_lines) {
+    if (blank[i]) { i <- i + 1L; next }
+    if (i + 3L > n_lines) {
+      # SD-5: warn and drop an incomplete final record.
+      warning(sprintf(
+        "FASTQ file '%s': the last %d line(s) do not form a complete record (line count not a multiple of 4) and were dropped.",
+        source_name, n_lines - i + 1L), call. = FALSE)
+      break
+    }
+    if (!startsWith(lines[i], "@")) {
+      stop(sprintf(
+        "'%s' line %d: expected a FASTQ header starting with '@' (record %d). Wrapped or damaged FASTQ is not read.",
+        source_name, i, k + 1L), call. = FALSE)
+    }
+    if (!startsWith(lines[i + 2L], "+")) {
+      stop(sprintf(
+        "'%s' line %d: expected the '+' line of record %d ('%s'). Wrapped or damaged FASTQ is not read.",
+        source_name, i + 2L, k + 1L, sub("^@", "", lines[i])), call. = FALSE)
+    }
+    k <- k + 1L
+    starts[k] <- i
+    i <- i + 4L
   }
+  if (k == 0L) return(NULL)
+  idx <- starts[seq_len(k)]
 
-  idx <- seq(1, n_lines, by = 4)
-  idx <- idx[idx + 3L <= n_lines]
-  valid <- startsWith(lines[idx], "@")
-  idx <- idx[valid]
+  sequence <- gsub("[[:space:]]", "", lines[idx + 1L])
+  quality <- gsub("[[:space:]]", "", lines[idx + 3L])
+  bad <- which(nchar(sequence, type = "bytes") != nchar(quality, type = "bytes"))
+  if (length(bad) > 0) {
+    b <- bad[1]
+    stop(sprintf(
+      "'%s' line %d: record %d ('%s') has %d bases but %d quality characters.",
+      source_name, idx[b] + 3L, b, sub("^@", "", lines[idx[b]]),
+      nchar(sequence[b]), nchar(quality[b])), call. = FALSE)
+  }
 
   data.frame(
     header = sub("^@", "", lines[idx]),
-    # SD-2: strip internal/trailing whitespace from the sequence line too.
-    sequence = gsub("[[:space:]]", "", lines[idx + 1L]),
-    quality = lines[idx + 3L],
+    sequence = sequence,
+    quality = quality,
     file_source = source_name,
     stringsAsFactors = FALSE
   )
 }
 
-detect_format <- function(filename) {
-  ext <- tolower(tools::file_ext(filename))
-  if (ext %in% c("fastq", "fq")) return("fastq")
-  return("fasta")
+# The first non-blank, non-comment line decides the format; the file extension
+# only breaks the tie for a FASTA-named file with text above its first header.
+detect_format <- function(filepath, filename = filepath) {
+  con <- file(filepath, "r")
+  on.exit(close(con))
+  first <- ""
+  repeat {
+    chunk <- readLines(con, n = 1000, warn = FALSE)
+    if (length(chunk) == 0) break
+    chunk <- sub("^\ufeff", "", chunk, useBytes = TRUE)
+    hit <- chunk[!is_blank(chunk) & !grepl("^[[:space:]]*[;#]", chunk, useBytes = TRUE)]
+    if (length(hit) > 0) { first <- sub("^[[:space:]]+", "", hit[1], useBytes = TRUE); break }
+  }
+  if (startsWith(first, ">")) return("fasta")
+  if (startsWith(first, "@")) return("fastq")
+  ext <- tolower(tools::file_ext(sub("\\.gz$", "", filename, ignore.case = TRUE)))
+  if (ext %in% c("fasta", "fa", "fna", "faa", "fas", "ffn") &&
+      any(grepl("^[[:space:]]*>", read_seq_lines(filepath), useBytes = TRUE))) {
+    return("fasta")
+  }
+  stop(sprintf("'%s' is neither FASTA (first line starts with '>') nor FASTQ (starts with '@').",
+               filename), call. = FALSE)
+}
+
+# Make repeated file names distinct: "contigs.fasta", "contigs.fasta (2)".
+unique_names <- function(x) {
+  n <- ave(seq_along(x), x, FUN = seq_along)
+  ifelse(n == 1L, x, sprintf("%s (%d)", x, n))
+}
+
+# Read every uploaded file. Returns the combined records (NULL if nothing
+# loaded), the names that actually loaded, and messages for the rest.
+load_sequence_files <- function(paths, names) {
+  shown <- unique_names(names)
+  dfs <- list()
+  formats <- character()
+  loaded <- character()
+  errors <- character()
+  warns <- character()
+  for (i in seq_along(paths)) {
+    tryCatch(
+      withCallingHandlers({
+        fmt <- detect_format(paths[i], names[i])
+        df <- if (fmt == "fastq") parse_fastq(paths[i], shown[i])
+              else parse_fasta(paths[i], shown[i])
+        if (is.null(df) || nrow(df) == 0) {
+          errors <- c(errors, sprintf("No sequences in '%s'.", shown[i]))
+        } else {
+          if (!"quality" %in% colnames(df)) df$quality <- NA_character_
+          dfs[[length(dfs) + 1L]] <- df[, c("header", "sequence", "quality", "file_source")]
+          formats <- c(formats, fmt)
+          loaded <- c(loaded, shown[i])
+        }
+      }, warning = function(w) {
+        warns <<- c(warns, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }),
+      error = function(e) errors <<- c(errors, conditionMessage(e))
+    )
+  }
+  data <- NULL
+  format <- "fasta"
+  if (length(dfs) > 0) {
+    data <- do.call(rbind, dfs)
+    rownames(data) <- NULL
+    data$original_index <- seq_len(nrow(data))
+    format <- if (all(formats == "fastq")) "fastq" else "fasta"
+    n_empty <- sum(!nzchar(data$sequence))
+    if (n_empty > 0) {
+      warns <- c(warns, sprintf(
+        "%d record(s) have no sequence. Deduplication by sequence treats them as duplicates of each other.",
+        n_empty))
+    }
+  }
+  list(data = data, format = format, files = loaded, errors = errors,
+       warnings = warns, mixed = length(unique(formats)) > 1)
 }
 
 #' Auto-detect whether sequences are nucleotide or protein
@@ -325,6 +437,7 @@ generate_run_report <- function(params, results) {
     sprintf("    Format:         %s", toupper(params$format)),
     sprintf("    Sequence type:  %s", if (is_nuc) "Nucleotide" else "Protein"),
     sprintf("    Sequences:      %s", format(results$n_input, big.mark = ",")),
+    if (length(params$load_notes) > 0) paste0("    Load warning:   ", params$load_notes),
     "-----------------------------------------------------------",
     "  FILTER PARAMETERS",
     sprintf("    Min length:     %s %s", params$min_len, unit),
@@ -488,7 +601,7 @@ ui <- fluidPage(
         fileInput("seq_files", "FASTA / FASTQ files",
                   multiple = TRUE,
                   accept = c(".fasta", ".fa", ".fna", ".faa", ".fas",
-                             ".fastq", ".fq", ".txt")),
+                             ".fastq", ".fq", ".txt", ".gz")),
         uiOutput("file_warning_ui"),
         
         div(class = "section-label", "Sequence Type"),
@@ -610,6 +723,7 @@ server <- function(input, output, session) {
   input_format  <- reactiveVal("fasta")
   pipeline_out  <- reactiveVal(NULL)
   run_params    <- reactiveVal(NULL)
+  load_info     <- reactiveVal(NULL)   # what loaded, and what did not
   
   # Resolved sequence type: auto-detect or manual override
   seq_type_resolved <- reactive({
@@ -647,53 +761,30 @@ server <- function(input, output, session) {
   # --- Upload ----------------------------------------------------------------
   observeEvent(input$seq_files, {
     req(input$seq_files)
+    # Drop everything from the previous upload first: a file that fails to load
+    # must never leave the old records behind under its name.
     pipeline_out(NULL)
-    
-    all_dfs <- list()
-    detected_formats <- character()
-    
-    withProgress(message = "Reading files...", value = 0, {
-      n_files <- nrow(input$seq_files)
-      for (i in seq_len(n_files)) {
-        fp <- input$seq_files$datapath[i]
-        fname <- input$seq_files$name[i]
-        fmt <- detect_format(fname)
-        detected_formats <- c(detected_formats, fmt)
-        incProgress(1 / n_files, detail = fname)
-        
-        tryCatch({
-          df <- if (fmt == "fastq") parse_fastq(fp, fname) else parse_fasta(fp, fname)
-          if (!is.null(df) && nrow(df) > 0) {
-            all_dfs[[fname]] <- df
-          } else {
-            showNotification(paste("No sequences in", fname), type = "warning")
-          }
-        }, error = function(e) {
-          showNotification(paste("Error reading", fname, ":", e$message),
-                           type = "error", duration = 8)
-        })
-      }
+    run_params(NULL)
+    raw_data(NULL)
+    load_info(NULL)
+
+    loaded <- withProgress(message = "Reading files...", value = 0.3, {
+      load_sequence_files(input$seq_files$datapath, input$seq_files$name)
     })
-    
-    if (length(all_dfs) > 0) {
-      has_quality <- all(sapply(all_dfs, function(d) "quality" %in% names(d)))
-      if (!has_quality) {
-        all_dfs <- lapply(all_dfs, function(d) {
-          if (!"quality" %in% names(d)) d$quality <- NA_character_
-          d
-        })
-      }
-      combined <- do.call(rbind, all_dfs)
-      rownames(combined) <- NULL
-      combined$original_index <- seq_len(nrow(combined))
-      
-      fmt_table <- table(detected_formats)
-      input_format(names(which.max(fmt_table)))
-      raw_data(combined)
-      
+    load_info(loaded[c("files", "errors", "warnings", "mixed")])
+
+    for (msg in loaded$errors) {
+      showNotification(msg, type = "error", duration = 15)
+    }
+    for (msg in loaded$warnings) {
+      showNotification(msg, type = "warning", duration = 15)
+    }
+    if (!is.null(loaded$data)) {
+      input_format(loaded$format)
+      raw_data(loaded$data)
       showNotification(
         sprintf("Loaded %s sequences from %d file(s)",
-                format(nrow(combined), big.mark = ","), length(all_dfs)),
+                format(nrow(loaded$data), big.mark = ","), length(loaded$files)),
         type = "message", duration = 4)
     }
   })
@@ -714,7 +805,12 @@ server <- function(input, output, session) {
   # --- Input summary ---------------------------------------------------------
   output$input_summary <- renderText({
     rd <- raw_data()
-    if (is.null(rd)) return("Upload files to begin.")
+    info <- load_info()
+    notes <- c(info$errors, info$warnings)
+    if (is.null(rd)) {
+      if (length(info$errors) == 0) return("Upload files to begin.")
+      return(paste(c("Nothing was loaded.", notes), collapse = "\n"))
+    }
     st <- seq_type_resolved()
     unit <- if (st == "nucleotide") "bp" else "aa"
     sl <- nchar(rd$sequence)
@@ -733,7 +829,8 @@ server <- function(input, output, session) {
               format(min(sl), big.mark = ","),
               format(max(sl), big.mark = ","),
               unit,
-              format(median(sl), big.mark = ",")))
+              format(median(sl), big.mark = ",")),
+      if (length(notes) > 0) paste(c("", "Warnings:", notes), collapse = "\n") else "")
   })
   
   # --- Run pipeline ----------------------------------------------------------
@@ -742,7 +839,8 @@ server <- function(input, output, session) {
     req(rd)
     
     params <- list(
-      files = paste(input$seq_files$name, collapse = ", "),
+      files = paste(load_info()$files, collapse = ", "),
+      load_notes = c(load_info()$errors, load_info()$warnings),
       format = input_format(),
       seq_type = seq_type_resolved(),
       min_len = input$min_len,
@@ -1071,11 +1169,17 @@ server <- function(input, output, session) {
     )
   })
   
+  # File names come from the first file that actually loaded.
+  output_base <- function() {
+    name <- load_info()$files[1]
+    tools::file_path_sans_ext(sub("\\.gz( \\(\\d+\\))?$", "", name, ignore.case = TRUE))
+  }
+
   output$dl_seqs <- downloadHandler(
     filename = function() {
       fmt <- if (input$output_format == "auto") input_format() else input$output_format
       ext <- if (fmt == "fastq") "fastq" else "fasta"
-      base <- tools::file_path_sans_ext(input$seq_files$name[1])
+      base <- output_base()
       paste0(base, "_deduped.", ext)
     },
     content = function(file) {
@@ -1088,7 +1192,7 @@ server <- function(input, output, session) {
   
   output$dl_audit <- downloadHandler(
     filename = function() {
-      paste0(tools::file_path_sans_ext(input$seq_files$name[1]), "_audit.csv")
+      paste0(output_base(), "_audit.csv")
     },
     content = function(file) {
       res <- pipeline_out(); req(res)
@@ -1098,7 +1202,7 @@ server <- function(input, output, session) {
   
   output$dl_clusters <- downloadHandler(
     filename = function() {
-      paste0(tools::file_path_sans_ext(input$seq_files$name[1]), "_clusters.csv")
+      paste0(output_base(), "_clusters.csv")
     },
     content = function(file) {
       res <- pipeline_out(); req(res)
@@ -1110,8 +1214,7 @@ server <- function(input, output, session) {
   
   output$dl_report <- downloadHandler(
     filename = function() {
-      paste0(tools::file_path_sans_ext(input$seq_files$name[1]),
-             "_seqdedupe_report.txt")
+      paste0(output_base(), "_seqdedupe_report.txt")
     },
     content = function(file) {
       res <- pipeline_out(); params <- run_params(); req(res, params)

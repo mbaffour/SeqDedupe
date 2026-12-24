@@ -413,5 +413,77 @@ with_engine(function(env) {
   check("SEQ-R1-15: figure and key save in every offered format", all(ok))
 })
 
+# SEQ-V1-02: the colour in the key is the colour drawn in the figure, compared on
+# rendered pixels (the fill settings alone do not show what translucent bars do).
+with_engine(function(env) {
+  # An uncompressed BMP (8, 24 or 32 bit) as a [row from top, column] matrix of
+  # "#RRGGBB", so no image package is needed.
+  render <- function(draw, width, height, res = 100) {
+    f <- tempfile()
+    grDevices::bmp(f, width = width, height = height, units = "in", res = res)
+    draw()
+    grDevices::dev.off()
+    r <- as.integer(readBin(f, "raw", file.size(f)))
+    num <- function(at, n = 4) sum(r[at + seq_len(n)] * 256^(seq_len(n) - 1))
+    off <- num(10); head <- num(14); w <- num(18); h <- num(22); bpp <- num(28, 2)
+    top_down <- h >= 2^31
+    if (top_down) h <- 2^32 - h
+    row <- 4 * ceiling(w * bpp / 32)
+    at <- off + rep(seq_len(h) - 1, each = w) * row + rep(seq_len(w) - 1, h) * bpp / 8
+    if (bpp == 8) at <- 14 + head + 4 * r[at + 1]
+    m <- matrix(sprintf("#%02X%02X%02X", r[at + 3], r[at + 2], r[at + 1]), h, w, byrow = TRUE)
+    if (top_down) m else m[h:1, , drop = FALSE]
+  }
+  for (spec in list(env$histogram_spec(c(8, 20, 61)),
+                    env$histogram_spec(c(8, 20, 61), c(20, 61)))) {
+    size <- env$legend_key_size(spec)
+    fig <- render(function() env$draw_figure(spec, place_key = FALSE), 7, 4.5)
+    key <- render(function() grid::grid.draw(env$legend_key_grob(spec)),
+                  size$width, size$height)
+    # centre of each swatch, as laid out in legend_key_grob()
+    swatch <- vapply(seq_len(nrow(spec$series)), function(i)
+      key[round((0.06 + (i - 0.5) * env$KEY_ROW_IN) * 100), 24], character(1))
+    n <- vapply(swatch, function(col) sum(fig == col), integer(1))
+    check(sprintf("SEQ-V1-02: each of the %d key swatch(es) is a colour drawn in the figure",
+                  nrow(spec$series)),
+          all(swatch != "#FFFFFF") && !anyDuplicated(swatch) && all(n > 1000),
+          paste(swatch, n, sep = " drawn on pixels: ", collapse = "; "))
+  }
+})
+
+# SEQ-V1-01: a run whose filters remove every record. Driven through the real
+# server function, so the whole of App.R is evaluated here (only the final
+# shinyApp() call is left out).
+local({
+  app <- new.env(parent = globalenv())
+  suppressMessages(for (e in parse(app_path)) {
+    if (!(is.call(e) && identical(e[[1]], as.name("shinyApp")))) eval(e, app)
+  })
+  fa <- normalizePath(file.path(repo_root, "inst", "extdata", "example.fasta"))
+  seen <- list()
+  crash <- tryCatch({
+    shiny::testServer(app$server, {
+      session$setInputs(seq_type = "auto", dedup_method = "sequence", keep_which = "first",
+                        case_insensitive = TRUE, output_format = "auto", line_width = 80,
+                        min_len = 0, max_len = NA, min_gc = 0, max_gc = 100,
+                        max_n_count = NA, max_ambig = 100)
+      session$setInputs(seq_files = data.frame(name = "example.fasta", size = file.size(fa),
+                                               type = "", datapath = fa))
+      session$setInputs(run_btn = 1)
+      seen$first <<- nrow(pipeline_out()$dedup$deduped)
+      session$setInputs(min_len = 9999)
+      session$setInputs(run_btn = 2)
+      seen$emptied <<- is.null(pipeline_out())
+      session$setInputs(min_len = 0)
+      session$setInputs(run_btn = 3)
+      seen$again <<- nrow(pipeline_out()$dedup$deduped)
+    })
+    ""
+  }, error = function(e) conditionMessage(e))
+  check("SEQ-V1-01: filters that remove every record clear the results and the session goes on",
+        identical(crash, "") && isTRUE(seen$emptied) && identical(seen$again, seen$first),
+        crash)
+})
+
 cat(sprintf("\n%d passed, %d failed (of %d)\n", pass_count, fail_count, pass_count + fail_count))
 quit(status = if (fail_count > 0) 1 else 0)

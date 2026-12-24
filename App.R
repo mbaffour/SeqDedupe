@@ -594,9 +594,10 @@ generate_run_report <- function(params, results, output = NULL) {
 # =============================================================================
 
 # One colour map for the figure, the key and the legend text.
-HIST_COLOURS <- c(input = "#3498db", before = "#bdc3c7", after = "#27ae60")
-HIST_COLOUR_WORDS <- c("#3498db" = "blue", "#bdc3c7" = "light grey", "#27ae60" = "green")
-HIST_ALPHA <- 0.65
+# Opaque on purpose: a translucent bar takes its colour from what lies under it,
+# so the green bars over the grey ones no longer matched the key.
+HIST_COLOURS <- c(input = "#7bbce8", before = "#d4d8db", after = "#64bd8b")
+HIST_COLOUR_WORDS <- setNames(c("blue", "light grey", "green"), HIST_COLOURS)
 # SVG needs svglite or a working cairo. capabilities("cairo") can be TRUE while
 # the library fails to load (macOS without XQuartz), so the device is tried.
 svg_device <- local({
@@ -640,7 +641,7 @@ histogram_spec <- function(before, after = NULL, unit = "bp") {
 
 build_histogram <- function(spec) {
   ggplot(spec$data, aes(x = length, fill = stage)) +
-    geom_histogram(binwidth = spec$binwidth, boundary = 0, alpha = HIST_ALPHA,
+    geom_histogram(binwidth = spec$binwidth, boundary = 0,
                    position = "identity", color = "white", linewidth = 0.3,
                    show.legend = FALSE) +
     scale_fill_manual(values = setNames(spec$series$colour, spec$series$label)) +
@@ -665,8 +666,7 @@ legend_key_grob <- function(spec) {
     grid::gList(
       grid::rectGrob(x = grid::unit(0.12, "in"), y = y, just = c("left", "centre"),
                      width = grid::unit(0.24, "in"), height = grid::unit(0.15, "in"),
-                     gp = grid::gpar(fill = grDevices::adjustcolor(spec$series$colour[i], HIST_ALPHA),
-                                     col = NA)),
+                     gp = grid::gpar(fill = spec$series$colour[i], col = NA)),
       grid::textGrob(spec$series$label[i], x = grid::unit(0.44, "in"), y = y,
                      just = c("left", "centre"),
                      gp = grid::gpar(fontsize = 11, col = "grey20")))
@@ -1199,7 +1199,10 @@ server <- function(input, output, session) {
       
       incProgress(1, detail = "Done!")
     })
-    
+
+    # return() inside withProgress() leaves only that block, not this observer.
+    if (is.null(results$dedup)) return()
+
     pipeline_out(results)
     session$sendCustomMessage("show-results", "stats_ui")
 

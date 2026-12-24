@@ -306,6 +306,16 @@ with_engine(function(env) {
         paste(msgs, collapse = " | "))
 })
 
+# SEQ-V1-07: a made-up "name (2)" never collides with a file really called that.
+with_engine(function(env) {
+  a <- env$unique_names(c("a", "a", "a (2)"))
+  b <- env$unique_names(c("a (2)", "a", "a"))
+  check("SEQ-V1-07: repeated file names stay distinct",
+        !anyDuplicated(a) && !anyDuplicated(b) && identical(a[1:2], c("a", "a (2)")) &&
+          identical(env$unique_names(c("x", "x", "y", "x")), c("x", "x (2)", "y", "x (3)")),
+        paste(c(a, "/", b), collapse = " | "))
+})
+
 # SEQ-R1-03 / 08: emptied boxes and records with no sequence.
 with_engine(function(env) {
   df <- env$compute_metrics(data.frame(header = c("a", "b"), sequence = c("ACGT", "GG"),

@@ -6,6 +6,7 @@
 - A `.txt` FASTA with text above its first header loads again (with a warning); 0.2.0 refused it. A `.txt` FASTQ with such text is still refused, never read as FASTA.
 - Error messages for a file that is not UTF-8 name the file again (0.2.0 showed only R's message).
 - The figure, legend-key and legend-text controls appear once a file is loaded; before that the buttons gave a failed download.
+- Two uploaded files can no longer end up with the same name in the audit trail (e.g. `a`, `a` and a file really called `a (2)`).
 
 ## 0.2.0 — December 2026 loop
 

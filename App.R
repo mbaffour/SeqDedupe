@@ -187,8 +187,18 @@ detect_format <- function(filepath, filename = filepath) {
 
 # Make repeated file names distinct: "contigs.fasta", "contigs.fasta (2)".
 unique_names <- function(x) {
-  n <- ave(seq_along(x), x, FUN = seq_along)
-  ifelse(n == 1L, x, sprintf("%s (%d)", x, n))
+  out <- character(length(x))
+  for (i in seq_along(x)) {
+    name <- x[i]
+    n <- 1L
+    # count up past any name already taken, a file really called "a (2)" included
+    while (name %in% out) {
+      n <- n + 1L
+      name <- sprintf("%s (%d)", x[i], n)
+    }
+    out[i] <- name
+  }
+  out
 }
 
 # Read every uploaded file. Returns the combined records (NULL if nothing

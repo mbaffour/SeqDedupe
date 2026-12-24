@@ -278,6 +278,21 @@ with_engine(function(env) {
         identical(seen, want), paste(seen, collapse = " | "))
 })
 
+# SEQ-V1-03: a .txt FASTA with text above its first header loads; a FASTQ with
+# such text is refused, never read as FASTA.
+with_engine(function(env) {
+  pre <- c("Exported from the database", "", ">a", "ACGT", ">b", "GG")
+  x <- load_named(env, "seqs.txt" = pre)
+  check("SEQ-V1-03: a .txt FASTA with a preamble loads, with a warning",
+        identical(x$data$sequence, c("ACGT", "GG")) && identical(x$format, "fasta") &&
+          any(grepl("before the first FASTA header", x$warnings)),
+        paste(c(x$errors, x$data$sequence), collapse = " | "))
+  q <- load_named(env, "reads.txt" = c("run 7", "@r1", "ACGT", "+", ">II>", "@r2", "GG", "+", "II"))
+  check("SEQ-V1-03: a .txt FASTQ with a preamble is refused, not read as FASTA",
+        is.null(q$data) && length(q$errors) == 1,
+        paste(c(q$errors, q$data$sequence), collapse = " | "))
+})
+
 # SEQ-R1-03 / 08: emptied boxes and records with no sequence.
 with_engine(function(env) {
   df <- env$compute_metrics(data.frame(header = c("a", "b"), sequence = c("ACGT", "GG"),

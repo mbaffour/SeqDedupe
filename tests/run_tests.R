@@ -372,5 +372,44 @@ with_engine(function(env) {
           identical(a$cluster_size, c(2L, NA, 2L, 1L)))
 })
 
+# SEQ-R1-15 / 25: figure, legend key and legend text from one colour map.
+with_engine(function(env) {
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  pre <- env$histogram_spec(c(8, 20, 61))
+  post <- env$histogram_spec(c(8, 20, 61), c(20, 61))
+  drawn <- function(spec) {
+    b <- ggplot2::ggplot_build(env$build_histogram(spec))
+    list(fill = unique(b$data[[1]]$fill), xmin = min(b$data[[1]]$xmin))
+  }
+  swatches <- function(spec) {
+    kids <- env$legend_key_grob(spec)$children
+    list(fill = unname(unlist(lapply(kids, function(g) if (inherits(g, "rect")) g$gp$fill))),
+         text = unname(unlist(lapply(kids, function(g) if (inherits(g, "text")) g$label))))
+  }
+  same_colour <- function(a, b) setequal(toupper(substr(a, 1, 7)), toupper(substr(b, 1, 7)))
+  check("SEQ-R1-15: key swatches are the bar colours, before and after a run",
+        same_colour(drawn(pre)$fill, swatches(pre)$fill) &&
+          same_colour(drawn(post)$fill, swatches(post)$fill) &&
+          identical(swatches(post)$text, post$series$label) &&
+          length(swatches(pre)$text) == 1)
+  check("SEQ-R1-15: legend text names each series and its colour",
+        identical(env$legend_text(post), paste0(
+          "Before deduplication (all input) (light grey bars); ",
+          "after filtering and deduplication (green bars).")) &&
+          identical(env$legend_text(pre), "Input, before deduplication (blue bars)."),
+        env$legend_text(post))
+  check("SEQ-R1-25: whole-number bins that start at 0 or above",
+        drawn(post)$xmin >= 0 && post$binwidth == 3)
+
+  ok <- vapply(env$FIGURE_FORMATS, function(f) {
+    fig <- tempfile(); key <- tempfile()
+    env$save_figure(post, fig, f, TRUE)
+    env$save_legend_key(post, key, f)
+    file.size(fig) > 1000 && file.size(key) > 500
+  }, logical(1))
+  check("SEQ-R1-15: figure and key save in every offered format", all(ok))
+})
+
 cat(sprintf("\n%d passed, %d failed (of %d)\n", pass_count, fail_count, pass_count + fail_count))
 quit(status = if (fail_count > 0) 1 else 0)

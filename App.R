@@ -590,6 +590,135 @@ generate_run_report <- function(params, results, output = NULL) {
 }
 
 # =============================================================================
+# LENGTH HISTOGRAM AND ITS LEGEND KEY
+# =============================================================================
+
+# One colour map for the figure, the key and the legend text.
+HIST_COLOURS <- c(input = "#3498db", before = "#bdc3c7", after = "#27ae60")
+HIST_COLOUR_WORDS <- c("#3498db" = "blue", "#bdc3c7" = "light grey", "#27ae60" = "green")
+HIST_ALPHA <- 0.65
+# SVG needs svglite or a working cairo. capabilities("cairo") can be TRUE while
+# the library fails to load (macOS without XQuartz), so the device is tried.
+svg_device <- local({
+  if (requireNamespace("svglite", quietly = TRUE)) {
+    function(file, width, height) svglite::svglite(file, width = width, height = height)
+  } else {
+    works <- tryCatch({
+      probe <- tempfile(fileext = ".svg")
+      before <- grDevices::dev.cur()
+      suppressWarnings(grDevices::svg(probe))
+      opened <- grDevices::dev.cur() != before
+      if (opened) grDevices::dev.off()
+      unlink(probe)
+      opened
+    }, error = function(e) FALSE)
+    if (works) function(file, width, height) grDevices::svg(file, width = width, height = height)
+  }
+})
+FIGURE_FORMATS <- c("PNG" = "png", "PDF" = "pdf",
+                    if (!is.null(svg_device)) c("SVG" = "svg"))
+
+# `after` = NULL before a run: only the input is drawn.
+histogram_spec <- function(before, after = NULL, unit = "bp") {
+  series <- if (is.null(after)) {
+    data.frame(label = "Input, before deduplication",
+               colour = HIST_COLOURS[["input"]], stringsAsFactors = FALSE)
+  } else {
+    data.frame(label = c("Before deduplication (all input)",
+                         "After filtering and deduplication"),
+               colour = HIST_COLOURS[c("before", "after")], stringsAsFactors = FALSE,
+               row.names = NULL)
+  }
+  values <- c(list(before), if (!is.null(after)) list(after))
+  data <- data.frame(length = unlist(values),
+                     stage = factor(rep(series$label, lengths(values)), levels = series$label))
+  list(series = series, data = data,
+       x_label = sprintf("Sequence Length (%s)", unit),
+       # whole-number bins starting at 0, so no bin covers a negative length
+       binwidth = max(1, ceiling(max(c(data$length, 1)) / 30)))
+}
+
+build_histogram <- function(spec) {
+  ggplot(spec$data, aes(x = length, fill = stage)) +
+    geom_histogram(binwidth = spec$binwidth, boundary = 0, alpha = HIST_ALPHA,
+                   position = "identity", color = "white", linewidth = 0.3,
+                   show.legend = FALSE) +
+    scale_fill_manual(values = setNames(spec$series$colour, spec$series$label)) +
+    scale_x_continuous(expand = expansion(mult = c(0.01, 0.03))) +
+    theme_minimal(base_size = 13) +
+    labs(x = spec$x_label, y = "Count") +
+    theme(plot.background = element_rect(fill = "white", color = NA),
+          panel.grid.minor = element_blank())
+}
+
+# The key is one grid object: the standalone download and the key placed on the
+# figure are the same drawing.
+KEY_ROW_IN <- 0.26
+legend_key_size <- function(spec) {
+  list(width = 0.55 + max(nchar(spec$series$label)) * 0.1,
+       height = 0.12 + KEY_ROW_IN * nrow(spec$series))
+}
+
+legend_key_grob <- function(spec) {
+  rows <- lapply(seq_len(nrow(spec$series)), function(i) {
+    y <- grid::unit(1, "npc") - grid::unit(0.06 + (i - 0.5) * KEY_ROW_IN, "in")
+    grid::gList(
+      grid::rectGrob(x = grid::unit(0.12, "in"), y = y, just = c("left", "centre"),
+                     width = grid::unit(0.24, "in"), height = grid::unit(0.15, "in"),
+                     gp = grid::gpar(fill = grDevices::adjustcolor(spec$series$colour[i], HIST_ALPHA),
+                                     col = NA)),
+      grid::textGrob(spec$series$label[i], x = grid::unit(0.44, "in"), y = y,
+                     just = c("left", "centre"),
+                     gp = grid::gpar(fontsize = 11, col = "grey20")))
+  })
+  grid::gTree(children = do.call(grid::gList, unlist(rows, recursive = FALSE)),
+              name = "legend_key")
+}
+
+draw_figure <- function(spec, place_key = TRUE) {
+  plot <- build_histogram(spec)
+  grid::grid.newpage()
+  if (!place_key) return(print(plot, newpage = FALSE))
+  # The key sits in its own strip under the plot, so it never covers a bar.
+  grid::pushViewport(grid::viewport(layout = grid::grid.layout(
+    2, 1, heights = grid::unit.c(grid::unit(1, "null"),
+                                 grid::unit(legend_key_size(spec)$height, "in")))))
+  print(plot, vp = grid::viewport(layout.pos.row = 1), newpage = FALSE)
+  grid::pushViewport(grid::viewport(layout.pos.row = 2))
+  grid::grid.rect(gp = grid::gpar(fill = "white", col = NA))
+  grid::grid.draw(legend_key_grob(spec))
+  grid::popViewport(2)
+  invisible()
+}
+
+open_figure_device <- function(file, format, width, height) {
+  switch(format,
+         png = grDevices::png(file, width = width, height = height, units = "in", res = 300),
+         pdf = grDevices::pdf(file, width = width, height = height),
+         svg = svg_device(file, width, height),
+         stop("Unknown figure format: ", format))
+}
+
+save_figure <- function(spec, file, format, place_key = TRUE) {
+  open_figure_device(file, format, 7, 4.5)
+  on.exit(grDevices::dev.off())
+  draw_figure(spec, place_key)
+}
+
+save_legend_key <- function(spec, file, format) {
+  size <- legend_key_size(spec)
+  open_figure_device(file, format, size$width, size$height)
+  on.exit(grDevices::dev.off())
+  grid::grid.draw(legend_key_grob(spec))
+}
+
+legend_text <- function(spec) {
+  parts <- sprintf("%s (%s bars)", spec$series$label, HIST_COLOUR_WORDS[spec$series$colour])
+  parts[-1] <- paste0(tolower(substr(parts[-1], 1, 1)), substring(parts[-1], 2))
+  paste0(paste(parts, collapse = "; "), ".")
+}
+
+# =============================================================================
 # UI
 # =============================================================================
 
@@ -658,6 +787,7 @@ ui <- fluidPage(
       margin: 14px 0 6px; border-bottom: 1px solid #eee; padding-bottom: 5px;
     }
     
+    #legend_text { white-space: pre-wrap; word-break: normal; }
     .btn-run {
       background: linear-gradient(135deg, #e94560, #c0392b); color: white;
       border: none; font-weight: 700; font-size: 15px; padding: 10px;
@@ -686,7 +816,17 @@ ui <- fluidPage(
     
     .nav-tabs > li > a { color: #1a1a2e; font-weight: 500; }
     hr { border-color: #ecf0f1; margin: 10px 0; }
-  "))),
+  ")),
+    tags$script(HTML("
+      // bring the result cards into view when a run ends
+      $(document).on('shiny:connected', function() {
+        Shiny.addCustomMessageHandler('show-results', function(id) {
+          setTimeout(function() {
+            document.getElementById(id).scrollIntoView({behavior: 'smooth', block: 'start'});
+          }, 250);
+        });
+      });
+    "))),
   
   div(class = "app-header",
     span(class = "version-badge", paste0("v", APP_VERSION)),
@@ -705,6 +845,9 @@ ui <- fluidPage(
                              ".fastq", ".fq", ".txt", ".gz")),
         helpText(sprintf("Up to %s MB per upload.", format(max_upload_mb))),
         uiOutput("file_warning_ui"),
+        actionButton("run_btn", "Run Pipeline", class = "btn-run",
+                     icon = icon("play")),
+        uiOutput("download_buttons_ui"),
         
         div(class = "section-label", "Sequence Type"),
         selectInput("seq_type", NULL,
@@ -743,11 +886,6 @@ ui <- fluidPage(
             c("Auto" = "auto", "FASTA" = "fasta", "FASTQ" = "fastq"))),
           column(6, numericInput("line_width", "Width", 80, min = 10, max = 200))
         ),
-        
-        actionButton("run_btn", "Run Pipeline", class = "btn-run",
-                     icon = icon("play")),
-        br(), br(),
-        uiOutput("download_buttons_ui")
       )
     ),
     
@@ -770,7 +908,15 @@ ui <- fluidPage(
             column(6,
               div(class = "card",
                 h4("Length Distribution"),
-                plotOutput("length_hist", height = "280px")
+                plotOutput("length_hist", height = "300px"),
+                checkboxInput("place_key", "Place key on figure", TRUE),
+                fluidRow(
+                  column(4, selectInput("fig_format", NULL, FIGURE_FORMATS)),
+                  column(4, downloadButton("dl_figure", "Figure")),
+                  column(4, downloadButton("dl_key", "Legend key"))
+                ),
+                tags$label("Legend text"),
+                verbatimTextOutput("legend_text")
               )
             )
           )
@@ -941,7 +1087,10 @@ server <- function(input, output, session) {
   # --- Run pipeline ----------------------------------------------------------
   observeEvent(input$run_btn, {
     rd <- raw_data()
-    req(rd)
+    if (is.null(rd)) {
+      showNotification("Upload a file first.", type = "warning", duration = 5)
+      return()
+    }
 
     is_nucleotide <- seq_type_resolved() == "nucleotide"
     set <- effective_settings(
@@ -1052,6 +1201,7 @@ server <- function(input, output, session) {
     })
     
     pipeline_out(results)
+    session$sendCustomMessage("show-results", "stats_ui")
 
     if (results$dedup$n_divergent_groups > 0) {
       showNotification(sprintf(
@@ -1126,43 +1276,28 @@ server <- function(input, output, session) {
   })
   
   # --- Before/After histogram ------------------------------------------------
-  output$length_hist <- renderPlot({
-    res <- pipeline_out()
+  hist_spec <- reactive({
     rd <- raw_data()
-    if (is.null(rd)) return(NULL)
-    
-    st <- seq_type_resolved()
-    x_label <- if (st == "nucleotide") "Sequence Length (bp)" else "Sequence Length (aa)"
-    
-    if (!is.null(res)) {
-      df_plot <- rbind(
-        data.frame(length = res$input_lengths, stage = "Before"),
-        data.frame(length = res$output_lengths, stage = "After")
-      )
-      df_plot$stage <- factor(df_plot$stage, levels = c("Before", "After"))
-      fill_vals <- c("Before" = "#bdc3c7", "After" = "#27ae60")
-    } else {
-      df_plot <- data.frame(length = nchar(rd$sequence), stage = "Before")
-      df_plot$stage <- factor(df_plot$stage, levels = "Before")
-      fill_vals <- c("Before" = "#3498db")
-    }
-    
-    n_bins <- min(50, length(unique(df_plot$length)))
-    
-    ggplot(df_plot, aes(x = length, fill = stage)) +
-      geom_histogram(bins = n_bins, alpha = 0.65, position = "identity",
-                     color = "white", linewidth = 0.3) +
-      scale_fill_manual(values = fill_vals) +
-      theme_minimal(base_size = 13) +
-      labs(x = x_label, y = "Count", fill = NULL) +
-      theme(
-        plot.background = element_rect(fill = "white", color = NA),
-        panel.grid.minor = element_blank(),
-        legend.position = c(0.85, 0.85),
-        legend.background = element_rect(fill = "white", color = "#dee2e6",
-                                         linewidth = 0.3)
-      )
+    req(rd)
+    res <- pipeline_out()
+    unit <- if (seq_type_resolved() == "nucleotide") "bp" else "aa"
+    if (is.null(res)) histogram_spec(nchar(rd$sequence), unit = unit)
+    else histogram_spec(res$input_lengths, res$output_lengths, unit = unit)
   })
+
+  output$length_hist <- renderPlot(draw_figure(hist_spec(), isTRUE(input$place_key)))
+  output$legend_text <- renderText(legend_text(hist_spec()))
+
+  output$dl_figure <- downloadHandler(
+    filename = function() paste0(output_base(), "_length_histogram.", input$fig_format),
+    content = function(file) {
+      save_figure(hist_spec(), file, input$fig_format, isTRUE(input$place_key))
+    }
+  )
+  output$dl_key <- downloadHandler(
+    filename = function() paste0(output_base(), "_legend_key.", input$fig_format),
+    content = function(file) save_legend_key(hist_spec(), file, input$fig_format)
+  )
   
   output$cluster_caption <- renderUI({
     method <- if (is.null(pipeline_out())) input$dedup_method else run_params()$dedup_method

@@ -6,14 +6,16 @@
 - Numbers change: GC% of a sequence with no A/C/G/T/U is NA instead of 0 (`NNNN`, `SSSSWW`). With only Max GC set, such records used to pass; they are now removed, as they already were with Min GC set.
 - A failed upload clears the previous data; reports and file names use the files that loaded.
 - The format is read from the content (FASTQ named `.txt` or `.gz` was parsed as FASTA). FASTQ is read strictly (same rules as SeqSieve); blank lines no longer create fake reads. Parser warnings show on screen and in the run report.
-- Indented headers start a record; comment lines are skipped.
+- Numbers change: an indented header now starts a record and `;` / `#` comment lines are skipped; both used to be joined into the sequence above. For `>a` / `;note` / `ACGT` the sequence was `;noteACGT` (length 9) and is now `ACGT` (length 4). For `>a` / `ACGT` / `  >b` / `GGGG` the single record `ACGT>bGGGG` (length 10) is now two records of length 4.
 - Two files with one name are both kept.
 - Emptied number boxes mean "no filter"; a minimum above its maximum is rejected.
 - Records with no sequence can be downloaded and are reported.
 - Uploads up to 500 MB (was 5 MB).
-- The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) went from 244 s to between 2 and 4 s.
+- The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) took 94 to 244 s before, depending on machine load, and 2 to 4 s after.
+- Reading FASTQ is slower because each record is now checked: 400,000 reads (125 MB) read in 4.4 s before and 6.9 to 8.3 s after on a heavily loaded Mac.
+- A run whose filters remove every record says so and leaves no result cards (it used to add a "NULL output" message and NULL cards).
 - Audit CSV gains `cluster_id`, `cluster_size`, `filter_reason`, `retained_header`, in input order. Cluster CSV gains `members_share_sequence`; header groups with different sequences are flagged.
-- Length histogram: figure and legend-key downloads, legend text, place-key-on-figure switch, whole-number bins.
+- Length histogram: figure and legend-key downloads, legend text, place-key-on-figure switch, whole-number bins. The bars are now opaque, so the key shows exactly the colours in the figure.
 - Run sits under Upload, says so when there is no file, and scrolls to the results.
 
 ## 0.1.1 — 2026-09 audit fixes

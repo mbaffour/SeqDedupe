@@ -15,6 +15,8 @@
 - Numbers change: GC% of a sequence with no A/C/G/T/U is NA instead of 0 (`NNNN`, `SSSSWW`). With only Max GC set, such records used to pass; they are now removed, as they already were with Min GC set.
 - A failed upload clears the previous data; reports and file names use the files that loaded.
 - The format is read from the content (FASTQ named `.txt` or `.gz` was parsed as FASTA). FASTQ is read strictly (same rules as SeqSieve); blank lines no longer create fake reads. Parser warnings show on screen and in the run report.
+- Numbers change: a blank line between FASTQ records no longer invents a read or loses real ones. For three four-line reads (`r1` `ACGT`/`IIII`; `r2` `TTTT`/`@III`; `r3` `GGGG`/`@@@@`) with one blank line after `r1`, 0.1.1 gave 2 records, `r1` and an invented `III` with sequence `@r3`; all 3 reads are now read.
+- Spaces inside FASTQ quality lines are removed, as they already were from sequence lines: `II II` was written back with its space, now `IIII`.
 - Numbers change: an indented header now starts a record and `;` / `#` comment lines are skipped; both used to be joined into the sequence above. For `>a` / `;note` / `ACGT` the sequence was `;noteACGT` (length 9) and is now `ACGT` (length 4). For `>a` / `ACGT` / `  >b` / `GGGG` the single record `ACGT>bGGGG` (length 10) is now two records of length 4.
 - Two files with one name are both kept.
 - Emptied number boxes mean "no filter"; a minimum above its maximum is rejected.

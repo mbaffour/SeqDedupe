@@ -258,5 +258,27 @@ with_engine(function(env) {
         identical(env$load_sequence_files(cr, "m.fasta")$data$sequence, c("ACGT", "GG")))
 })
 
+# SEQ-R1-03 / 08: emptied boxes and records with no sequence.
+with_engine(function(env) {
+  df <- env$compute_metrics(data.frame(header = c("a", "b"), sequence = c("ACGT", "GG"),
+                                       stringsAsFactors = FALSE))
+  r <- env$apply_filters(df, min_len = NA, max_len = NA, min_gc = NA, max_gc = NA,
+                         max_n_count = NA, max_ambig_pct = NA)
+  check("SEQ-R1-03: emptied filter boxes filter nothing and make no NA rows",
+        nrow(r$passed) == 2 && !anyNA(r$passed$header) && r$n_total_removed == 0)
+  check("SEQ-R1-03: min above max is rejected with a message",
+        !is.null(env$settings_error(env$effective_settings(min_len = 10, max_len = 5))) &&
+          !is.null(env$settings_error(env$effective_settings(min_gc = 60, max_gc = 40))) &&
+          is.null(env$settings_error(env$effective_settings())))
+
+  out <- tempfile()
+  recs <- data.frame(header = c("a", "b", "c"), sequence = c("", "ACGTAC", ""),
+                     stringsAsFactors = FALSE)
+  e <- tryCatch({ env$write_fasta_out(recs, out, line_width = NA); "" },
+                error = function(e) conditionMessage(e))
+  check("SEQ-R1-08: records with no sequence are written as header plus empty line",
+        e == "" && identical(readLines(out), c(">a", "", ">b", "ACGTAC", ">c", "")), e)
+})
+
 cat(sprintf("\n%d passed, %d failed (of %d)\n", pass_count, fail_count, pass_count + fail_count))
 quit(status = if (fail_count > 0) 1 else 0)

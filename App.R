@@ -282,10 +282,35 @@ compute_metrics <- function(df, seq_type = "nucleotide") {
   df
 }
 
+# An emptied numeric box arrives as NA (or NULL); it means "no filter".
+num_or <- function(x, default) {
+  if (is.null(x) || length(x) != 1 || is.na(x)) default else x
+}
+
+# The filter and output settings actually used, from the raw input values.
+effective_settings <- function(min_len = NULL, max_len = NULL, min_gc = NULL,
+                               max_gc = NULL, max_n = NULL, max_ambig = NULL,
+                               line_width = NULL) {
+  width <- num_or(line_width, 80)
+  list(min_len = num_or(min_len, 0), max_len = num_or(max_len, Inf),
+       min_gc = num_or(min_gc, 0), max_gc = num_or(max_gc, 100),
+       max_n = num_or(max_n, Inf), max_ambig = num_or(max_ambig, 100),
+       line_width = if (width >= 1) floor(width) else 80)
+}
+
+settings_error <- function(s) {
+  if (s$min_len > s$max_len) return("Min length is larger than Max length.")
+  if (s$min_gc > s$max_gc) return("Min GC% is larger than Max GC%.")
+  NULL
+}
+
 apply_filters <- function(df, min_len = 0, max_len = Inf,
                           min_gc = 0, max_gc = 100,
                           max_n_count = Inf, max_ambig_pct = 100,
                           seq_type = "nucleotide") {
+  s <- effective_settings(min_len, max_len, min_gc, max_gc, max_n_count, max_ambig_pct)
+  min_len <- s$min_len; max_len <- s$max_len; min_gc <- s$min_gc
+  max_gc <- s$max_gc; max_n_count <- s$max_n; max_ambig_pct <- s$max_ambig
   keep_len <- df$seq_length >= min_len & df$seq_length <= max_len
   # GC filter only applies to nucleotide sequences
   if (seq_type == "nucleotide") {
@@ -390,11 +415,16 @@ deduplicate_seqs <- function(df, method = "sequence", keep = "first",
 }
 
 write_fasta_out <- function(df, filepath, line_width = 80) {
+  line_width <- effective_settings(line_width = line_width)$line_width
   con <- file(filepath, "w")
   on.exit(close(con))
   for (i in seq_len(nrow(df))) {
     writeLines(paste0(">", df$header[i]), con)
     s <- df$sequence[i]
+    if (!nzchar(s)) {        # a record with no sequence: header + empty line
+      writeLines("", con)
+      next
+    }
     starts <- seq(1, nchar(s), by = line_width)
     for (st in starts) {
       writeLines(substr(s, st, min(st + line_width - 1, nchar(s))), con)
@@ -837,18 +867,30 @@ server <- function(input, output, session) {
   observeEvent(input$run_btn, {
     rd <- raw_data()
     req(rd)
+
+    is_nucleotide <- seq_type_resolved() == "nucleotide"
+    set <- effective_settings(
+      input$min_len, input$max_len,
+      if (is_nucleotide) input$min_gc, if (is_nucleotide) input$max_gc,
+      input$max_n_count, input$max_ambig)
+    bad <- settings_error(set)
+    if (!is.null(bad)) {
+      pipeline_out(NULL)
+      showNotification(bad, type = "error", duration = 8)
+      return()
+    }
     
     params <- list(
       files = paste(load_info()$files, collapse = ", "),
       load_notes = c(load_info()$errors, load_info()$warnings),
       format = input_format(),
       seq_type = seq_type_resolved(),
-      min_len = input$min_len,
-      max_len = input$max_len,
-      min_gc = if (!is.null(input$min_gc)) input$min_gc else 0,
-      max_gc = if (!is.null(input$max_gc)) input$max_gc else 100,
-      max_n = input$max_n_count,
-      max_ambig = input$max_ambig,
+      min_len = set$min_len,
+      max_len = if (is.finite(set$max_len)) set$max_len else NA,
+      min_gc = set$min_gc,
+      max_gc = set$max_gc,
+      max_n = if (is.finite(set$max_n)) set$max_n else NA,
+      max_ambig = set$max_ambig,
       dedup_method = input$dedup_method,
       keep_which = input$keep_which,
       case_insensitive = input$case_insensitive
@@ -867,15 +909,10 @@ server <- function(input, output, session) {
       results$input_lengths <- df$seq_length
       
       incProgress(0.25, detail = "Applying filters...")
-      max_len <- if (is.na(input$max_len)) Inf else input$max_len
-      max_n   <- if (is.na(input$max_n_count)) Inf else input$max_n_count
-      min_gc  <- if (is_nuc && !is.null(input$min_gc)) input$min_gc else 0
-      max_gc  <- if (is_nuc && !is.null(input$max_gc)) input$max_gc else 100
-      
       filt <- apply_filters(df,
-        min_len = input$min_len, max_len = max_len,
-        min_gc = min_gc, max_gc = max_gc,
-        max_n_count = max_n, max_ambig_pct = input$max_ambig,
+        min_len = set$min_len, max_len = set$max_len,
+        min_gc = set$min_gc, max_gc = set$max_gc,
+        max_n_count = set$max_n, max_ambig_pct = set$max_ambig,
         seq_type = st)
       
       results$filter <- filt

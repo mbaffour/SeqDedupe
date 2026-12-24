@@ -162,7 +162,7 @@ Checked on the same seeded inputs (400 FASTA records and 400 FASTQ reads, first 
 If you use SeqDedupe in your work, please cite:
 
 ```
-SeqDedupe v0.2.0
+SeqDedupe v0.2.1
 https://github.com/mbaffour/seqdedupe
 ```
 

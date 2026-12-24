@@ -1,5 +1,5 @@
 # =============================================================================
-# SeqDedupe v0.2.0
+# SeqDedupe v0.2.1
 # Lightweight sequence deduplication & preprocessing for wet-lab biologists
 #
 # Supports: FASTA / FASTQ
@@ -9,7 +9,7 @@
 # No Bioconductor dependency. Pure base R + digest + ggplot2.
 # =============================================================================
 
-APP_VERSION <- "0.2.0"
+APP_VERSION <- "0.2.1"
 
 # --- Dependencies ------------------------------------------------------------
 # Check for required CRAN packages without mutating the user's library.

@@ -937,14 +937,17 @@ ui <- fluidPage(
               div(class = "card",
                 h4("Length Distribution"),
                 plotOutput("length_hist", height = "300px"),
-                checkboxInput("place_key", "Place key on figure", TRUE),
-                fluidRow(
-                  column(4, selectInput("fig_format", NULL, FIGURE_FORMATS)),
-                  column(4, downloadButton("dl_figure", "Figure")),
-                  column(4, downloadButton("dl_key", "Legend key"))
-                ),
-                tags$label("Legend text"),
-                verbatimTextOutput("legend_text")
+                # nothing to download before a file is loaded
+                conditionalPanel("output.has_data == 'yes'",
+                  checkboxInput("place_key", "Place key on figure", TRUE),
+                  fluidRow(
+                    column(4, selectInput("fig_format", NULL, FIGURE_FORMATS)),
+                    column(4, downloadButton("dl_figure", "Figure")),
+                    column(4, downloadButton("dl_key", "Legend key"))
+                  ),
+                  tags$label("Legend text"),
+                  verbatimTextOutput("legend_text")
+                )
               )
             )
           )
@@ -1307,6 +1310,9 @@ server <- function(input, output, session) {
   })
   
   # --- Before/After histogram ------------------------------------------------
+  output$has_data <- renderText(if (is.null(raw_data())) "no" else "yes")
+  outputOptions(output, "has_data", suspendWhenHidden = FALSE)
+
   hist_spec <- reactive({
     rd <- raw_data()
     req(rd)

@@ -5,6 +5,7 @@
 - Numbers change: blank lines at the end of a FASTQ whose last record is cut off no longer matter. `@r1` / `ACGT` / `+` / `IIII` / `@r2` / `TT` followed by two blank lines gave 2 records in 0.1.1 (`TT` with no quality) and refused the file in 0.2.0; it now gives 1 record and a warning.
 - A `.txt` FASTA with text above its first header loads again (with a warning); 0.2.0 refused it. A `.txt` FASTQ with such text is still refused, never read as FASTA.
 - Error messages for a file that is not UTF-8 name the file again (0.2.0 showed only R's message).
+- The figure, legend-key and legend-text controls appear once a file is loaded; before that the buttons gave a failed download.
 
 ## 0.2.0 — December 2026 loop
 

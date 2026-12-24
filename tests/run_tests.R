@@ -533,5 +533,33 @@ local({
         crash)
 })
 
+# SEQ-V1-04: the figure and key controls exist only once data are loaded.
+local({
+  app <- new.env(parent = globalenv())
+  suppressMessages(for (e in parse(app_path)) {
+    if (!(is.call(e) && identical(e[[1]], as.name("shinyApp")))) eval(e, app)
+  })
+  html <- as.character(app$ui)
+  gate <- regexpr('data-display-if="output.has_data', html, fixed = TRUE)
+  inside <- vapply(c('id="place_key"', 'id="fig_format"', 'id="dl_figure"',
+                     'id="dl_key"', 'id="legend_text"'),
+                   function(id) regexpr(id, html, fixed = TRUE) > gate, logical(1))
+  seen <- character()
+  loaded <- function(output) tryCatch(output$has_data, error = function(e) "undefined")
+  shiny::testServer(app$server, {
+    session$setInputs(seq_type = "auto")
+    seen <<- c(seen, loaded(output))
+    f <- normalizePath(file.path(repo_root, "inst", "extdata", "example.fasta"))
+    session$setInputs(seq_files = data.frame(name = "a.fasta", size = 1, type = "", datapath = f))
+    seen <<- c(seen, loaded(output))
+    session$setInputs(seq_files = data.frame(name = "b.fasta", size = 1, type = "",
+                                             datapath = tmp_file("nothing")))
+    seen <<- c(seen, loaded(output))
+  })
+  check("SEQ-V1-04: figure and key controls are hidden until data are loaded",
+        gate > 0 && all(inside) && identical(seen, c("no", "yes", "no")),
+        paste(c(gate, inside, seen), collapse = " "))
+})
+
 cat(sprintf("\n%d passed, %d failed (of %d)\n", pass_count, fail_count, pass_count + fail_count))
 quit(status = if (fail_count > 0) 1 else 0)

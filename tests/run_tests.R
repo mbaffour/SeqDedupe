@@ -406,7 +406,9 @@ with_engine(function(env) {
     fig <- tempfile(); key <- tempfile()
     env$save_figure(post, fig, f, TRUE)
     env$save_legend_key(post, key, f)
-    file.size(fig) > 1000 && file.size(key) > 500
+    off <- tempfile()
+    env$save_figure(pre, off, f, place_key = FALSE)
+    file.size(fig) > 1000 && file.size(key) > 500 && file.size(off) > 1000
   }, logical(1))
   check("SEQ-R1-15: figure and key save in every offered format", all(ok))
 })

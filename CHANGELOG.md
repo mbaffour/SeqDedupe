@@ -11,7 +11,7 @@
 - Emptied number boxes mean "no filter"; a minimum above its maximum is rejected.
 - Records with no sequence can be downloaded and are reported.
 - Uploads up to 500 MB (was 5 MB).
-- The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) went from 244 s to 2 s.
+- The duplicate-cluster summary is no longer quadratic: on this Mac, deduplication of 100,000 reads (50,000 clusters) went from 244 s to between 2 and 4 s.
 - Audit CSV gains `cluster_id`, `cluster_size`, `filter_reason`, `retained_header`, in input order. Cluster CSV gains `members_share_sequence`; header groups with different sequences are flagged.
 - Length histogram: figure and legend-key downloads, legend text, place-key-on-figure switch, whole-number bins.
 - Run sits under Upload, says so when there is no file, and scrolls to the results.

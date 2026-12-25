@@ -17,12 +17,12 @@ SeqDedupe gives you:
 
 ## Features
 
-- **FASTA and FASTQ support** — reads `.fasta`, `.fa`, `.fna`, `.faa`, `.fastq`, `.fq`; preserves quality scores
+- **FASTA and FASTQ support** — reads `.fasta`, `.fa`, `.fna`, `.faa`, `.fas`, `.fastq`, `.fq`, `.txt` and `.gz`; the format comes from the content, except that a `.fastq` / `.fq` file must start with `@`; quality scores are preserved and never made up
 - **Nucleotide and protein sequences** — auto-detects sequence type; adapts filters (GC% for DNA, X-count for protein) and labels (bp vs aa) accordingly
 - **Multi-file upload** — merge and deduplicate across multiple files
 - **Pre-deduplication filtering** — min/max length, GC% range (nucleotide), max N/X count, ambiguous residue threshold
 - **Hash-based deduplication** — MD5 hashing for efficient O(n) comparison; deduplicate by sequence, header, or both
-- **Before/after visualization** — overlaid length distribution histograms
+- **Before/after visualization** — overlaid length distribution histograms, downloadable (PNG, PDF, SVG where the R installation can write it) with a matching legend key, legend text and a place-key-on-figure switch
 - **Four downloadable outputs** — deduplicated sequences, audit CSV, cluster CSV, run report
 - **No Bioconductor dependency** — pure base R + three CRAN packages
 
@@ -81,19 +81,34 @@ Input sequences (nucleotide or protein)
     └── Hash-based deduplication
             │
             ├── By sequence identity (default)
-            ├── By header identity
+            ├── By full header identity
             └── By both
             
 Output: deduplicated sequences + reports
 ```
+
+> "By full header" keys on the **entire** header line, including the
+> description after the ID — two records with the same ID but different
+> descriptions (e.g. `>seq1 descA` vs `>seq1 descB`) are treated as distinct.
+> This differs from SeqSieve's `id` mode, which keys on only the first
+> whitespace-delimited token.
+
+## Input rules
+
+- A `.fastq` or `.fq` file (also gzipped) that does not start with `@` is refused, never read as FASTA.
+- FASTQ must be four lines per record. Blank lines between records are skipped. A wrong header or `+` line, or a sequence and quality of different lengths (including wrapped FASTQ), refuses that file with the line number; an incomplete last record is dropped with a warning.
+- FASTA lines starting with `;` or `#` are skipped with a warning. So is text before the first header in a FASTA-named file (`.fasta`, `.fa`, `.fna`, `.faa`, `.fas`, `.ffn`); a `.txt` or other file must start with `>` or `@`.
+- FASTQ output needs a quality string for every retained record. With FASTA and FASTQ mixed, "Auto" writes FASTA and says the qualities are dropped.
+- GC% is undefined (NA) for a sequence with no A/C/G/T/U. Such records pass while the GC filter is off and are removed once a GC bound is set.
+- "Ambiguous" means any character other than A/C/G/T/U (nucleotide) or the 20 amino acids (protein); gaps count.
 
 ## Outputs
 
 | File | Description |
 |------|-------------|
 | `*_deduped.fasta` | Clean, deduplicated sequences |
-| `*_audit.csv` | Every input sequence with status: retained / removed_duplicate / filtered |
-| `*_clusters.csv` | Duplicate groups with retained header and removed members |
+| `*_audit.csv` | Every input sequence, in input order: status (retained / removed_duplicate / filtered), cluster, filter reason and the retained header |
+| `*_clusters.csv` | Duplicate groups with retained header, removed members and whether they share a sequence |
 | `*_seqdedupe_report.txt` | Full reproducibility report: parameters, versions, stepwise counts |
 
 ## Use Cases
@@ -108,8 +123,32 @@ Output: deduplicated sequences + reports
 ## Limitations
 
 - Exact-match deduplication only (no identity thresholds / clustering)
-- In-memory processing — for files >500 MB, use `seqkit rmdup` or CD-HIT
+- In-memory processing; uploads are limited to 500 MB (set `SEQDEDUPE_MAX_UPLOAD_MB` to change it). For larger files use `seqkit rmdup` or CD-HIT
 - Single-threaded R — large datasets (>100k sequences) may take a minute
+
+## Related Tools
+
+[SeqSieve](https://github.com/mbaffour/seqsieve) is the browser-based sibling of this tool. Neither supersedes the other: pick SeqDedupe for pre-deduplication QC filters and multi-file merge; pick SeqSieve for reverse-complement matching, richer provenance exports, or a no-install workflow.
+
+## How SeqSieve and SeqDedupe compare
+
+Checked on the same seeded inputs (400 FASTA records and 400 FASTQ reads, first occurrence, defaults): sequence grouping is identical record for record (183 FASTA groups, 115 FASTQ groups).
+
+| | SeqSieve (browser) | SeqDedupe (R Shiny) |
+|---|---|---|
+| Identifier grouping | "By sequence ID": the first word of the header | "By full header": the whole header line (313 groups against SeqSieve's 203 on the FASTA test set) |
+| Combined grouping | "By full record": first word + sequence | "By both": whole header + sequence |
+| Reverse complement | optional, off by default | not supported |
+| Letter case | ignored by default | ignored by default |
+| Internal whitespace | removed by default (and not exported) | always removed |
+| Gaps (`-`, `.`) | kept by default; can be removed | kept |
+| U and T | different letters | different letters |
+| `;` and `#` comment lines in FASTA | skipped with a warning | skipped with a warning |
+| FASTQ | strict four-line records; a damaged or wrapped file is refused, an incomplete last record is dropped with a warning | same rules |
+| Gzip | single-member files only | any gzip file |
+| FASTA export | header plus ` count=N`, wrapped at 60 by default | header unchanged, wrapped at 80 by default |
+| Representative | five rules | first or last occurrence |
+| Pre-filters and multi-file merge | no | yes |
 
 ## Roadmap
 
@@ -124,7 +163,7 @@ Output: deduplicated sequences + reports
 If you use SeqDedupe in your work, please cite:
 
 ```
-SeqDedupe v0.1.0
+SeqDedupe v0.2.1
 https://github.com/mbaffour/seqdedupe
 ```
 
